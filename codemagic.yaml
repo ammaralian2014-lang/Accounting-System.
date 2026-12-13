@@ -1,0 +1,215 @@
+
+workflows:
+  android-keystore:
+    name: Generate Ammar Sweets Keystore
+    max_build_duration: 30
+
+    environment:
+      groups:
+        - android_signing
+
+    scripts:
+      - name: Generate Android Keystore
+        script: |
+          keytool -genkeypair -v \
+            -keystore ammar-sweets-upload.jks \
+            -storetype JKS \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias ammar_sweets \
+            -storepass "$KEYSTORE_PASSWORD" \
+            -keypass "$KEY_PASSWORD" \
+            -dname "CN=Ammar Sweets"
+
+    artifacts:
+      - ammar-sweets-upload.jks
+
+  android-build:
+    name: Ammar Sweets Android APK
+    max_build_duration: 60
+
+    environment:
+      flutter: stable
+      android_signing:
+        - ammar_sweets
+
+    scripts:
+      - name: Prepare Android project
+        script: |
+          flutter create --platforms=android --project-name=ammar_sweets_accounting .
+
+      - name: Install dependencies
+        script: |
+          flutter pub get
+
+      - name: Fix Android SDK 36
+        script: |
+          set -e
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import re
+
+          app_files = [
+              Path("android/app/build.gradle"),
+              Path("android/app/build.gradle.kts")
+          ]
+
+          app = next((p for p in app_files if p.exists()), None)
+
+          if app is None:
+              raise SystemExit("ERROR: App Gradle file not found")
+
+          def update_sdk(path):
+              content = path.read_text()
+              is_kts = path.name.endswith(".kts")
+
+              pattern = (
+                  r'^([ \t]*)(?:compileSdkVersion|compileSdk)'
+                  r'(?:[ \t]*=[ \t]*|[ \t]+).*$'
+              )
+
+              replacement = (
+                  r'\g<1>compileSdk = 36'
+                  if is_kts else
+                  r'\g<1>compileSdkVersion 36'
+              )
+
+              content, count = re.subn(
+                  pattern, replacement, content,
+                  count=1, flags=re.MULTILINE
+              )
+
+              if count == 0:
+                  raise SystemExit(
+                      "ERROR: compileSdk declaration not found in " + str(path)
+                  )
+
+              path.write_text(content)
+              print("SDK 36 configured:", path)
+
+          update_sdk(app)
+
+          pub_cache = Path(
+              os.environ.get(
+                  "PUB_CACHE",
+                  str(Path.home() / ".pub-cache")
+              )
+          )
+
+          picker_files = list(
+              pub_cache.glob("hosted/*/file_picker-*/android/build.gradle*")
+          )
+
+          if not picker_files:
+              raise SystemExit(
+                  "ERROR: file_picker Android Gradle file not found"
+              )
+
+          for path in picker_files:
+              update_sdk(path)
+
+          print("SUCCESS: App and file_picker use Android SDK 36")
+          PY
+
+      - name: Configure Android signing
+        script: |
+          set -e
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          candidates = [
+              Path("android/app/build.gradle"),
+              Path("android/app/build.gradle.kts")
+          ]
+
+          path = next((p for p in candidates if p.exists()), None)
+
+          if path is None:
+              raise SystemExit("ERROR: Android Gradle file not found")
+
+          content = path.read_text()
+
+          if path.name.endswith(".kts"):
+              signing = """
+                  signingConfigs {
+                      create("release") {
+                          storeFile = file(System.getenv("CM_KEYSTORE_PATH"))
+                          storePassword = System.getenv("CM_KEYSTORE_PASSWORD")
+                          keyAlias = System.getenv("CM_KEY_ALIAS")
+                          keyPassword = System.getenv("CM_KEY_PASSWORD")
+                      }
+                  }
+              """
+
+              if 'create("release")' not in content:
+                  content = re.sub(
+                      r'(\s*)buildTypes\s*\{',
+                      lambda m: signing + "\n" + m.group(0),
+                      content,
+                      count=1
+                  )
+
+              content = re.sub(
+                  r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+                  'signingConfig = signingConfigs.getByName("release")',
+                  content
+              )
+
+              if 'signingConfig = signingConfigs.getByName("release")' not in content:
+                  content = re.sub(
+                      r'(buildTypes\s*\{\s*release\s*\{)',
+                      r'\1\n            signingConfig = signingConfigs.getByName("release")',
+                      content,
+                      count=1
+                  )
+
+          else:
+              signing = """
+                  signingConfigs {
+                      release {
+                          storeFile file(System.getenv("CM_KEYSTORE_PATH"))
+                          storePassword System.getenv("CM_KEYSTORE_PASSWORD")
+                          keyAlias System.getenv("CM_KEY_ALIAS")
+                          keyPassword System.getenv("CM_KEY_PASSWORD")
+                      }
+                  }
+              """
+
+              if "signingConfigs {" not in content:
+                  content = re.sub(
+                      r'(\s*)buildTypes\s*\{',
+                      lambda m: signing + "\n" + m.group(0),
+                      content,
+                      count=1
+                  )
+
+              content = content.replace(
+                  "signingConfig signingConfigs.debug",
+                  "signingConfig signingConfigs.release"
+              )
+
+              if "signingConfig signingConfigs.release" not in content:
+                  content = re.sub(
+                      r'(buildTypes\s*\{\s*release\s*\{)',
+                      r'\1\n            signingConfig signingConfigs.release',
+                      content,
+                      count=1
+                  )
+
+          path.write_text(content)
+          print("SUCCESS: Android signing configured")
+          PY
+
+      - name: Generate app icon
+        script: |
+          dart run flutter_launcher_icons
+
+      - name: Build Android APK
+        script: |
+          flutter build apk --release
+
+    artifacts:
+      - build/app/outputs/flutter-apk/*.apk
