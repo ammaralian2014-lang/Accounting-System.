@@ -190,3 +190,46 @@
 - لم تُضف حزمة Bluetooth إلى `pubspec.yaml` في هذه الجولة؛ تجنباً لإضافة اعتماد غير مختبر أو تقديم اتصال شكلي قبل وجود مستقبل ومعالجة تعارضات وترتيب العمليات.
 - لا تعتمد على وجود عمليات في الطابور باعتباره دليلاً على وصولها إلى جهاز آخر. يلزم استكمال طبقة النقل والمستقبل واختبار فقد الاتصال والتكرار وإعادة المحاولة وتعارض تعديل السجل على جهازين فعليين.
 - لم تتوفر أدوات Flutter/Dart في بيئة التحرير؛ لذلك لم يُشغّل تحليل Dart الرسمي أو اختبارات Flutter أو بناء APK. الفحوص المنفذة في هذه الجولة فحوص نصية وملفات إعداد وأرشيف فقط.
+
+## Bluetooth synchronization implementation status
+
+The working branch now includes an Android Bluetooth Classic (RFCOMM/SPP) transport and an initial operation-queue exchange:
+
+- The manager device can start an RFCOMM server and become discoverable.
+- An employee device can scan, pair, and connect to the manager.
+- The employee remembers the manager address and retries the connection periodically while the app process is running.
+- Pending outbox operations are sent in batches; operation IDs are recorded on receipt and acknowledged only after local persistence.
+- Simultaneous local edits to the same section/record are preserved as unresolved entries in `syncConflicts` rather than silently overwritten.
+
+**This is not yet a production-ready release.** The current implementation still needs a first-pair full-data bootstrap, a manager-controlled trusted-device authorization flow, a conflict review/resolution screen, lifecycle/background behavior testing, and real two-device Android tests. Reconnection retries run while the app process is active; Android may suspend or stop the app in the background. Do not distribute this build as a completed synchronization release until those items and the full Flutter/Android build and device tests pass.
+
+The Bluetooth plugin currently requires Flutter 3.44 or newer. The Codemagic workflow uses the stable Flutter channel; confirm its resolved version before using a limited build attempt.
+
+## Bluetooth transport lifecycle hardening (18-12-2026)
+
+- Serialized the periodic reconnect attempt so timer ticks cannot start overlapping RFCOMM connection attempts.
+- Retained and cancelled each connection-state stream subscription when a peer disconnects or the service is disposed, preventing stale listeners and duplicate lifecycle events.
+- Added `BLUETOOTH-DEVICE-TEST-PLAN.md` with the required first-pair bootstrap, trusted-device authorization, conflict review, interruption/resume, and two-physical-device release checks.
+
+These are lifecycle hardening changes only. They do **not** complete the outstanding first-pair snapshot bootstrap, manager-approved trusted-device workflow, or conflict-resolution UI. The real two-phone tests also cannot be performed in this source-editing environment. Do not treat this archive as production-ready synchronization.
+
+
+## تنفيذ مزامنة Bluetooth Classic متعددة الأجهزة (18-12-2026)
+
+استكمالاً لطبقة النقل السابقة، أضيفت الآن الوظائف التالية في النسخة العامة:
+
+- **تهيئة أول اتصال:** يرسل جهاز المدير لقطة من الأقسام المحاسبية المتزامنة فقط، على دفعات من 15 سجلاً. لا تُنقل إعدادات المتجر أو حسابات المستخدمين أو كلمات المرور.
+- **سلامة اللقطة:** تتضمن اللقطة بصمة SHA-256 للأقسام وترتيبها، ويرفض الجهاز المستقبل اللقطة عند عدم تطابق البصمة.
+- **استعادة آمنة:** تُحفظ نقطة استرجاع محلية قبل تطبيق اللقطة، مع استعادة الأقسام السابقة إذا فشل الحفظ أو انقطع التطبيق أثناء التثبيت. لا يستبدل التطبيق سجلات محلية موجودة بصمت؛ يطلب تأكيداً صريحاً قبل الاستبدال، والإلغاء يحافظ على البيانات.
+- **اعتماد الأجهزة:** يوافق المدير على كل جهاز جديد من داخل التطبيق. يُنشأ رمز ربط عشوائي لكل جهاز، ويُخزن في Android secure storage، ويُتحقق منه عند إعادة الاتصال. يستطيع المدير عرض الأجهزة الموثوقة وإلغاء اعتمادها.
+- **مراجعة التعارضات:** تظهر التعارضات غير المحسومة في شاشة مستقلة، ويمكن الاحتفاظ بالنسخة المحلية أو اعتماد نسخة الجهاز الآخر. يُنشأ سجل مزامنة جديد بنتيجة القرار حتى تنتشر للأجهزة الأخرى.
+- **تعدد الموظفين:** يحتفظ جهاز المدير بإقرار استلام مستقل لكل جهاز موثوق (`acknowledgedBy`) حتى لا يؤدي استلام موظف واحد إلى إسقاط التغيير عن بقية الموظفين. تُرحّل عمليات الموظف إلى طابور المدير لتصل إلى بقية الأجهزة. لا يعاد إرسال العملية إلى الجهاز المصدر بعد إقرارها منه.
+- **إعادة المحاولة:** تُعاد محاولة إرسال العمليات غير المؤكدة دورياً أثناء تشغيل التطبيق، وتستمر عمليات الموظف المعلقة محلياً عند انقطاع الاتصال. يحفظ جهاز المدير تفضيل تشغيل الاستقبال ويعيد تشغيله بعد تسجيل الدخول مجدداً؛ وعلى جهاز الموظف تُستأنف محاولة الاتصال بالعنوان المحفوظ دون إظهار مطالبة تشغيل البلوتوث كل عدة ثوانٍ.
+- **التوافق:** ثُبّت إصدار Flutter في Codemagic عند 3.44.0، وهو الحد الأدنى المعلن من الحزمة `flutter_classic_bluetooth` 1.7.7.
+
+### حدود الإصدار والتحقق
+
+- لا تزال مزامنة الخلفية بعد إغلاق التطبيق أو إيقاف Android لعمليته غير مضمونة؛ إعادة الاتصال التلقائي تعمل أثناء بقاء عملية التطبيق نشطة.
+- يجب إجراء اختبار فعلي على هاتف مدير وهاتفين للموظفين على الأقل، بما في ذلك الانقطاع أثناء النقل، وإعادة تشغيل الهاتف، وتعارض تعديل/حذف السجل، والتحقق من وصول كل عملية لكل جهاز موثوق.
+- لم يُشغّل `flutter pub get` أو `flutter analyze` أو اختبارات Flutter أو بناء APK في بيئة التحرير لعدم توفر Flutter/Dart SDK. اجتياز الفحص النصي لا يثبت نجاح التجميع أو سلامة التشغيل.
+- لا تعتمد النسخة كإصدار إنتاجي قبل نجاح بناء Codemagic والاختبارات الفعلية المذكورة.

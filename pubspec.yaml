@@ -4,7 +4,7 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: '>=3.0.0 <4.0.0'
+  sdk: '>=3.12.0 <4.0.0'
 
 dependencies:
   flutter:
@@ -15,6 +15,7 @@ dependencies:
   cryptography: ^2.7.0
   flutter_secure_storage: ^9.2.4
   android_id: ^0.5.2+1
+  flutter_classic_bluetooth: ^1.7.7
   file_picker: ^8.1.7
   pdf: ^3.11.3
   printing: ^5.13.4

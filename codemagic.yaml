@@ -5,7 +5,7 @@ workflows:
     max_build_duration: 60
 
     environment:
-      flutter: stable
+      flutter: 3.44.0
       android_signing:
         - android_signing
       vars:
@@ -18,64 +18,43 @@ workflows:
           python3 - <<'PY'
           from pathlib import Path
           import re
-
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           content = manifest.read_text()
-          content, count = re.subn(
-              r'android:label="[^"]*"',
-              'android:label="النظام المحاسبي"',
-              content,
-              count=1
-          )
+          content, count = re.subn(r'android:label="[^"]*"', 'android:label="النظام المحاسبي"', content, count=1)
           if count == 0:
               raise SystemExit("ERROR: Android app label was not found")
-          manifest.write_text(content)
-          print("Generic application label configured")
-
-          gradle_files = [
-              Path("android/app/build.gradle"),
-              Path("android/app/build.gradle.kts")
+          # Add Bluetooth Classic permissions for Android 12+ and legacy Android.
+          permissions = [
+              '    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />',
+              '    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />',
           ]
-          gradle = next((p for p in gradle_files if p.exists()), None)
+          for permission in permissions:
+              permission_name = re.search(r'android:name="([^"]+)"', permission).group(1)
+              if permission_name not in content:
+                  content = content.replace('<application', permission + '\n    <application', 1)
+          if '<application' not in content:
+              raise SystemExit("ERROR: Android application tag was not found")
+          manifest.write_text(content)
+          print("Generic application label and Bluetooth permissions configured")
 
+          gradle_files = [Path("android/app/build.gradle"), Path("android/app/build.gradle.kts")]
+          gradle = next((p for p in gradle_files if p.exists()), None)
           if gradle is None:
               raise SystemExit("ERROR: Android app Gradle file was not found")
-
           source = gradle.read_text()
           package_id = "com.business.accounting"
-
           if gradle.name.endswith(".kts"):
-              source, ns = re.subn(
-                  r'namespace\s*=\s*["\'][^"\']+["\']',
-                  f'namespace = "{package_id}"',
-                  source,
-                  count=1
-              )
-              source, app = re.subn(
-                  r'applicationId\s*=\s*["\'][^"\']+["\']',
-                  f'applicationId = "{package_id}"',
-                  source,
-                  count=1
-              )
+              source, ns = re.subn(r'namespace\s*=\s*["\'][^"\']+["\']', f'namespace = "{package_id}"', source, count=1)
+              source, app = re.subn(r'applicationId\s*=\s*["\'][^"\']+["\']', f'applicationId = "{package_id}"', source, count=1)
           else:
-              source, ns = re.subn(
-                  r'namespace\s+["\'][^"\']+["\']',
-                  f'namespace "{package_id}"',
-                  source,
-                  count=1
-              )
-              source, app = re.subn(
-                  r'applicationId\s+["\'][^"\']+["\']',
-                  f'applicationId "{package_id}"',
-                  source,
-                  count=1
-              )
-
+              source, ns = re.subn(r'namespace\s+["\'][^"\']+["\']', f'namespace "{package_id}"', source, count=1)
+              source, app = re.subn(r'applicationId\s+["\'][^"\']+["\']', f'applicationId "{package_id}"', source, count=1)
           if ns == 0 or app == 0:
-              raise SystemExit(
-                  "ERROR: Could not configure Android namespace/applicationId"
-              )
-
+              raise SystemExit("ERROR: Could not configure Android namespace/applicationId")
           gradle.write_text(source)
           print("Generic Android package configured:", package_id)
           PY
@@ -118,11 +97,8 @@ workflows:
               )
 
               content, count = re.subn(
-                  pattern,
-                  replacement,
-                  content,
-                  count=1,
-                  flags=re.MULTILINE
+                  pattern, replacement, content,
+                  count=1, flags=re.MULTILINE
               )
 
               if count == 0:
