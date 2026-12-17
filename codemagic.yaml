@@ -1,7 +1,7 @@
 
 workflows:
   android-keystore:
-    name: Generate Ammar Sweets Keystore
+    name: Generate Business Accounting Keystore
     max_build_duration: 30
 
     environment:
@@ -20,24 +20,54 @@ workflows:
             -alias ammar_sweets \
             -storepass "$KEYSTORE_PASSWORD" \
             -keypass "$KEY_PASSWORD" \
-            -dname "CN=Ammar Sweets"
+            -dname "CN=Business Accounting"
 
     artifacts:
       - ammar-sweets-upload.jks
 
   android-build:
-    name: Ammar Sweets Android APK
+    name: Business Accounting Android APK
     max_build_duration: 60
 
     environment:
       flutter: stable
       android_signing:
         - ammar_sweets
+      vars:
+        LICENSE_PUBLIC_KEY_B64: "vcp31j48wY3fIbLUqxhqvsO6uq_wK0Fle3PL286BaT0"
 
     scripts:
       - name: Prepare Android project
         script: |
-          flutter create --platforms=android --project-name=ammar_sweets_accounting .
+          flutter create --platforms=android --project-name=business_accounting_system .
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          content = manifest.read_text()
+          content, count = re.subn(r'android:label="[^"]*"', 'android:label="النظام المحاسبي"', content, count=1)
+          if count == 0:
+              raise SystemExit("ERROR: Android app label was not found")
+          manifest.write_text(content)
+          print("Generic application label configured")
+
+          gradle_files = [Path("android/app/build.gradle"), Path("android/app/build.gradle.kts")]
+          gradle = next((p for p in gradle_files if p.exists()), None)
+          if gradle is None:
+              raise SystemExit("ERROR: Android app Gradle file was not found")
+          source = gradle.read_text()
+          package_id = "com.business.accounting"
+          if gradle.name.endswith(".kts"):
+              source, ns = re.subn(r'namespace\s*=\s*["\'][^"\']+["\']', f'namespace = "{package_id}"', source, count=1)
+              source, app = re.subn(r'applicationId\s*=\s*["\'][^"\']+["\']', f'applicationId = "{package_id}"', source, count=1)
+          else:
+              source, ns = re.subn(r'namespace\s+["\'][^"\']+["\']', f'namespace "{package_id}"', source, count=1)
+              source, app = re.subn(r'applicationId\s+["\'][^"\']+["\']', f'applicationId "{package_id}"', source, count=1)
+          if ns == 0 or app == 0:
+              raise SystemExit("ERROR: Could not configure Android namespace/applicationId")
+          gradle.write_text(source)
+          print("Generic Android package configured:", package_id)
+          PY
 
       - name: Install dependencies
         script: |
@@ -209,7 +239,12 @@ workflows:
 
       - name: Build Android APK
         script: |
-          flutter build apk --release
+          set -e
+          if [ -z "$LICENSE_PUBLIC_KEY_B64" ]; then
+            echo "ERROR: Set LICENSE_PUBLIC_KEY_B64 in Codemagic to the public key from the offline license generator."
+            exit 1
+          fi
+          flutter build apk --release --dart-define=LICENSE_PUBLIC_KEY_B64="$LICENSE_PUBLIC_KEY_B64"
 
     artifacts:
       - build/app/outputs/flutter-apk/*.apk

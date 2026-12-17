@@ -1,5 +1,5 @@
-name: ammar_sweets_accounting
-description: Accounting and production management app for Ammar Sweets
+name: business_accounting_system
+description: General business accounting and inventory management application
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -11,6 +11,10 @@ dependencies:
     sdk: flutter
   cupertino_icons: ^1.0.8
   shared_preferences: ^2.3.2
+  crypto: ^3.0.6
+  cryptography: ^2.7.0
+  flutter_secure_storage: ^9.2.4
+  android_id: ^0.5.2+1
   file_picker: ^8.1.7
   pdf: ^3.11.3
   printing: ^5.13.4
@@ -25,12 +29,12 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/ammar_sweets_icon.png
+    - assets/business_accounting_icon.png
     - assets/fonts/NotoSansArabic-Regular.ttf
 
 flutter_launcher_icons:
   android: true
   ios: false
-  image_path: "assets/ammar_sweets_icon.png"
+  image_path: "assets/business_accounting_icon.png"
   adaptive_icon_background: "#171717"
-  adaptive_icon_foreground: "assets/ammar_sweets_icon.png"
+  adaptive_icon_foreground: "assets/business_accounting_icon.png"
