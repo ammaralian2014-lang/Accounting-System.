@@ -1,7 +1,12 @@
 import 'dart:async';
 import 'dart:io' show File;
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
+import 'package:cryptography/cryptography.dart' as crypt;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:android_id/android_id.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -86,13 +91,412 @@ class ResponsiveDataTable extends StatelessWidget {
   }
 }
 
-void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  runApp(const AmmarApp());
+const Duration _sessionIdleLimit = Duration(minutes: 5);
+const String _accountsStorageKey = 'business_account_users_v1';
+const String _licensePublicKeyB64 = String.fromEnvironment('LICENSE_PUBLIC_KEY_B64');
+const String _licenseStorageKey = 'business_account_permanent_license_v1';
+const String _licenseAppId = 'business_accounting_system';
+const FlutterSecureStorage _licenseSecureStorage = FlutterSecureStorage();
+final ValueNotifier<bool> permanentLicenseActive = ValueNotifier<bool>(false);
+
+String _decodeBase64UrlText(String value) {
+  final normalized = value.padRight(value.length + ((4 - value.length % 4) % 4), '=');
+  return utf8.decode(base64Url.decode(normalized));
+}
+List<int> _decodeBase64UrlBytes(String value) {
+  final normalized = value.padRight(value.length + ((4 - value.length % 4) % 4), '=');
+  return base64Url.decode(normalized);
 }
 
-class AmmarApp extends StatelessWidget {
-  const AmmarApp({super.key});
+Future<bool> _verifyPermanentLicense(String token, String deviceId) async {
+  if (_licensePublicKeyB64.isEmpty || deviceId.isEmpty) return false;
+  final parts = token.trim().split('.');
+  if (parts.length != 3 || parts[0] != 'AMR1') return false;
+  try {
+    final payloadBytes = _decodeBase64UrlBytes(parts[1]);
+    final signatureBytes = _decodeBase64UrlBytes(parts[2]);
+    final payload = Map<String, dynamic>.from(jsonDecode(utf8.decode(payloadBytes)) as Map);
+    if (payload['v'] != 1 || payload['app'] != _licenseAppId ||
+        payload['license_type'] != 'permanent' || payload['device_limit'] != 1 ||
+        payload['device_id']?.toString() != deviceId ||
+        payload['license_id']?.toString().isEmpty != false) return false;
+    final publicKey = crypt.SimplePublicKey(
+      _decodeBase64UrlBytes(_licensePublicKeyB64),
+      type: crypt.KeyPairType.ed25519,
+    );
+    return await crypt.Ed25519().verify(
+      payloadBytes,
+      signature: crypt.Signature(signatureBytes, publicKey: publicKey),
+    );
+  } catch (_) {
+    return false;
+  }
+}
+const String _trialStartedAtKey = 'business_trial_started_at_utc_v1';
+const Duration _trialDuration = Duration(days: 7);
+const int _trialItemLimit = 10;
+const int _trialSaleLimit = 5;
+final ValueNotifier<String> authenticatedRole = ValueNotifier<String>('manager');
+final ValueNotifier<String> authenticatedUsername = ValueNotifier<String>('');
+final ValueNotifier<int> authLockSignal = ValueNotifier<int>(0);
+
+const Map<int, String> _pagePermissionLabels = {
+  0: 'الرئيسية', 1: 'المشتريات', 2: 'المخزون', 6: 'المبيعات',
+  7: 'المصاريف', 8: 'الديون', 9: 'الصندوق', 10: 'الجرد',
+  11: 'التقارير', 12: 'العملاء', 13: 'الموردون', 14: 'الأصناف',
+  15: 'النسخ الاحتياطي', 16: 'الإعدادات', 17: 'سندات الصرف',
+};
+const List<int> _defaultEmployeePages = [0, 1, 2, 6, 7, 8, 9, 12, 13, 14];
+bool hasPagePermission(int page) {
+  if (authenticatedRole.value == 'manager') return true;
+  // Employee permissions are stored on the signed-in account. The notifier
+  // intentionally exposes only the role; page access is refreshed on login.
+  return employeeAllowedPages.value.contains(page);
+}
+final ValueNotifier<Set<int>> employeeAllowedPages = ValueNotifier<Set<int>>({..._defaultEmployeePages});
+
+String _newPasswordSalt() => List.generate(16, (_) => math.Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+String _passwordDigest(String value, String salt) {
+  // PBKDF2-HMAC-SHA256 with a per-account random salt.
+  final key = Uint8List.fromList(utf8.encode(value));
+  final saltBytes = Uint8List.fromList(List.generate(salt.length ~/ 2, (i) => int.parse(salt.substring(i * 2, i * 2 + 2), radix: 16)));
+  final block = Uint8List(saltBytes.length + 4)..setRange(0, saltBytes.length, saltBytes)..setRange(saltBytes.length, saltBytes.length + 4, [0, 0, 0, 1]);
+  final hmac = Hmac(sha256, key);
+  var u = hmac.convert(block).bytes;
+  final result = Uint8List.fromList(u);
+  for (var round = 1; round < 12000; round++) {
+    u = hmac.convert(u).bytes;
+    for (var i = 0; i < result.length; i++) { result[i] ^= u[i]; }
+  }
+  return base64Url.encode(result);
+}
+
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key, required this.child});
+  final Widget child;
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
+  bool _loading = true;
+  bool _configured = false;
+  bool _unlocked = false;
+  DateTime? _backgroundAt;
+  Timer? _idleTimer;
+  final _user = TextEditingController();
+  final _pass = TextEditingController();
+  final _managerName = TextEditingController(text: 'admin');
+  final _managerPass = TextEditingController();
+  final _managerPass2 = TextEditingController();
+  final _licenseInput = TextEditingController();
+  String _deviceId = '';
+  bool _activating = false;
+  String _licenseMessage = '';
+  String _error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    authLockSignal.addListener(_externalLock);
+    _loadAuth();
+  }
+
+  Future<void> _loadAuth() async {
+    final prefs = await SharedPreferences.getInstance();
+    // تهيئة مساحة العمل العامة قبل فحص الحسابات حتى لا يُمسح حساب المدير
+    // الذي ينشئه المستخدم بعد شاشة الإعداد الأولى.
+    const blankWorkspaceKey = 'business_accounting_blank_workspace_v1';
+    if (prefs.getBool(blankWorkspaceKey) != true) {
+      final trialStartedAt = prefs.getString(_trialStartedAtKey);
+      await prefs.clear();
+      if (trialStartedAt != null) {
+        await prefs.setString(_trialStartedAtKey, trialStartedAt);
+      }
+      await prefs.setBool(blankWorkspaceKey, true);
+    }
+    // يبدأ عدّ الأسبوع التجريبي من أول تشغيل، ولا يعاد ضبطه عند تسجيل الخروج.
+    if (prefs.getString(_trialStartedAtKey) == null) {
+      await prefs.setString(_trialStartedAtKey, DateTime.now().toUtc().toIso8601String());
+    }
+    try {
+      _deviceId = (await const AndroidId().getId())?.trim() ?? '';
+    } catch (_) {
+      _deviceId = '';
+    }
+    final savedLicense = await _licenseSecureStorage.read(key: _licenseStorageKey);
+    final validLicense = savedLicense != null && await _verifyPermanentLicense(savedLicense, _deviceId);
+    permanentLicenseActive.value = validLicense;
+    if (savedLicense != null && !validLicense) {
+      await _licenseSecureStorage.delete(key: _licenseStorageKey);
+    }
+    final accounts = prefs.getStringList(_accountsStorageKey) ?? [];
+    if (!mounted) return;
+    setState(() { _configured = accounts.isNotEmpty; _loading = false; });
+  }
+
+  Future<List<Map<String, dynamic>>> _accounts() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(_accountsStorageKey) ?? [];
+    return raw.map((e) { try { return Map<String, dynamic>.from(jsonDecode(e)); } catch (_) { return <String, dynamic>{}; } }).where((e) => e.isNotEmpty).toList();
+  }
+
+  Future<void> _saveAccounts(List<Map<String, dynamic>> accounts) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_accountsStorageKey, accounts.map(jsonEncode).toList());
+  }
+
+  Future<void> _activateLicense() async {
+    if (_deviceId.isEmpty) {
+      setState(() => _licenseMessage = 'تعذر قراءة معرّف هذا الجهاز. تحقق من تثبيت التطبيق على Android.');
+      return;
+    }
+    final token = _licenseInput.text.trim();
+    if (token.isEmpty) {
+      setState(() => _licenseMessage = 'أدخل رمز التنشيط أولاً.');
+      return;
+    }
+    setState(() { _activating = true; _licenseMessage = ''; });
+    final valid = await _verifyPermanentLicense(token, _deviceId);
+    if (valid) {
+      await _licenseSecureStorage.write(key: _licenseStorageKey, value: token);
+      permanentLicenseActive.value = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _activating = false;
+      _licenseMessage = valid ? 'تم تفعيل النسخة الدائمة على هذا الجهاز بنجاح.' :
+          (_licensePublicKeyB64.isEmpty ? 'لم يُضبط المفتاح العام في إعدادات البناء بعد.' : 'رمز التنشيط غير صحيح أو لا يخص هذا الجهاز.');
+      if (valid) _licenseInput.clear();
+    });
+  }
+
+  Future<void> _copyDeviceId() async {
+    if (_deviceId.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: _deviceId));
+    if (mounted) setState(() => _licenseMessage = 'تم نسخ معرّف الجهاز. أرسله لمسؤول إصدار التراخيص.');
+  }
+
+  Future<void> _setupManager() async {
+    final username = _managerName.text.trim().toLowerCase();
+    final password = _managerPass.text;
+    if (username.isEmpty || password.length < 6 || password != _managerPass2.text) {
+      setState(() => _error = 'أدخل اسم مستخدم وكلمة مرور من 6 أحرف على الأقل، وتأكد من تطابق كلمتي المرور.');
+      return;
+    }
+    final salt = _newPasswordSalt();
+    await _saveAccounts([{'username': username, 'passwordSalt': salt, 'passwordHash': _passwordDigest(password, salt), 'role': 'manager', 'active': true}]);
+    if (!mounted) return;
+    setState(() { _configured = true; _unlocked = true; _error = ''; });
+    authenticatedRole.value = 'manager';
+    authenticatedUsername.value = username;
+    employeeAllowedPages.value = _pagePermissionLabels.keys.toSet();
+    _touch();
+  }
+
+  Future<void> _login() async {
+    final accounts = await _accounts();
+    final username = _user.text.trim().toLowerCase();
+    Map<String, dynamic>? account;
+    for (final candidate in accounts) {
+      if (candidate['username'] == username && candidate['active'] != false) { account = candidate; break; }
+    }
+    final salt = account?['passwordSalt']?.toString() ?? '';
+    if (account == null || salt.isEmpty || account['passwordHash'] != _passwordDigest(_pass.text, salt)) {
+      setState(() => _error = 'اسم المستخدم أو كلمة المرور غير صحيحة.');
+      return;
+    }
+    if (!mounted) return;
+    setState(() { _unlocked = true; _error = ''; _pass.clear(); });
+    authenticatedRole.value = account['role']?.toString() ?? 'employee';
+    authenticatedUsername.value = username;
+    final rawPermissions = account['permissions'];
+    employeeAllowedPages.value = rawPermissions is List
+        ? rawPermissions.map((e) => int.tryParse(e.toString())).whereType<int>().toSet()
+        : (authenticatedRole.value == 'manager' ? _pagePermissionLabels.keys.toSet() : {..._defaultEmployeePages});
+    _touch();
+  }
+
+  void _touch() {
+    if (!_unlocked) return;
+    _idleTimer?.cancel();
+    _idleTimer = Timer(_sessionIdleLimit, _lock);
+  }
+
+  void _lock() {
+    _idleTimer?.cancel();
+    if (!mounted || !_unlocked) return;
+    setState(() { _unlocked = false; _pass.clear(); _error = ''; });
+    authenticatedUsername.value = '';
+  }
+
+  void _externalLock() => _lock();
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _backgroundAt ??= DateTime.now();
+    } else if (state == AppLifecycleState.resumed) {
+      final at = _backgroundAt;
+      _backgroundAt = null;
+      if (at != null && DateTime.now().difference(at) >= _sessionIdleLimit) _lock();
+      else _touch();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    authLockSignal.removeListener(_externalLock);
+    _idleTimer?.cancel();
+    _user.dispose(); _pass.dispose(); _managerName.dispose(); _managerPass.dispose(); _managerPass2.dispose(); _licenseInput.dispose();
+    super.dispose();
+  }
+
+  InputDecoration _dec(String label) => InputDecoration(labelText: label, border: const OutlineInputBorder());
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (_unlocked) {
+      return Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => _touch(), child: widget.child);
+    }
+    final setup = !_configured;
+    return Directionality(textDirection: TextDirection.rtl, child: Scaffold(
+      body: Center(child: SingleChildScrollView(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420), child: Padding(
+        padding: const EdgeInsets.all(24), child: Card(child: Padding(padding: const EdgeInsets.all(22), child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.account_balance, size: 52), const SizedBox(height: 12),
+          Text(setup ? 'إنشاء حساب المدير' : 'تسجيل الدخول', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 8), Text(setup ? 'أنشئ حساب المدير للبدء باستخدام النظام.' : 'أدخل بيانات حسابك للمتابعة.'),
+          const SizedBox(height: 20),
+          if (setup) ...[
+            TextField(controller: _managerName, decoration: _dec('اسم مستخدم المدير')),
+            const SizedBox(height: 12), TextField(controller: _managerPass, obscureText: true, decoration: _dec('كلمة مرور المدير')),
+            const SizedBox(height: 12), TextField(controller: _managerPass2, obscureText: true, decoration: _dec('تأكيد كلمة المرور')),
+          ] else ...[
+            TextField(controller: _user, decoration: _dec('اسم المستخدم'), textInputAction: TextInputAction.next),
+            const SizedBox(height: 12), TextField(controller: _pass, obscureText: true, decoration: _dec('كلمة المرور'), onSubmitted: (_) => _login()),
+          ],
+          const Divider(height: 28),
+          Row(children: [
+            const Expanded(child: Text('معرّف الجهاز للتنشيط', style: TextStyle(fontWeight: FontWeight.w600))),
+            IconButton(tooltip: 'نسخ معرّف الجهاز', onPressed: _deviceId.isEmpty ? null : _copyDeviceId, icon: const Icon(Icons.copy)),
+          ]),
+          SelectableText(_deviceId.isEmpty ? 'جارٍ قراءة معرّف الجهاز...' : _deviceId, textDirection: TextDirection.ltr),
+          const SizedBox(height: 10),
+          TextField(controller: _licenseInput, minLines: 2, maxLines: 4, textDirection: TextDirection.ltr, decoration: _dec('رمز التنشيط الدائم')),
+          const SizedBox(height: 8),
+          SizedBox(width: double.infinity, child: OutlinedButton.icon(
+            onPressed: _activating ? null : _activateLicense,
+            icon: _activating ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.verified_user),
+            label: const Text('تنشيط النسخة الدائمة'),
+          )),
+          if (_licenseMessage.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_licenseMessage, style: TextStyle(color: permanentLicenseActive.value ? Colors.green : Colors.orange))),
+          if (permanentLicenseActive.value) const Text('النسخة الدائمة مفعّلة على هذا الجهاز', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
+          if (_error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error, style: const TextStyle(color: Colors.red))),
+          const SizedBox(height: 18), SizedBox(width: double.infinity, child: FilledButton(onPressed: setup ? _setupManager : _login, child: Text(setup ? 'إنشاء الحساب' : 'دخول'))),
+          if (!setup) const Padding(padding: EdgeInsets.only(top: 14), child: Text('يتم قفل التطبيق تلقائياً بعد 5 دقائق من عدم الاستخدام.', style: TextStyle(color: Colors.grey, fontSize: 12))),
+        ])))))))));
+  }
+}
+
+class UserManagementDialog extends StatefulWidget {
+  const UserManagementDialog({super.key});
+  @override
+  State<UserManagementDialog> createState() => _UserManagementDialogState();
+}
+
+class _UserManagementDialogState extends State<UserManagementDialog> {
+  List<Map<String, dynamic>> _users = [];
+  bool _loading = true;
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+
+  @override
+  void initState() { super.initState(); _load(); }
+  Future<void> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rows = (prefs.getStringList(_accountsStorageKey) ?? []).map((e) { try { return Map<String, dynamic>.from(jsonDecode(e)); } catch (_) { return <String, dynamic>{}; } }).where((e) => e.isNotEmpty).toList();
+    if (mounted) setState(() { _users = rows; _loading = false; });
+  }
+  Future<void> _save() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_accountsStorageKey, _users.map(jsonEncode).toList());
+  }
+  Future<void> _add() async {
+    final name = _username.text.trim().toLowerCase(); final password = _password.text;
+    if (name.isEmpty || password.length < 6 || _users.any((u) => u['username'] == name)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تحقق من اسم المستخدم، وعدم تكراره، وأن كلمة المرور 6 أحرف على الأقل.'))); return;
+    }
+    final salt = _newPasswordSalt();
+    setState(() { _users.add({'username': name, 'passwordSalt': salt, 'passwordHash': _passwordDigest(password, salt), 'role': 'employee', 'active': true, 'permissions': [..._defaultEmployeePages]}); _username.clear(); _password.clear(); });
+    await _save();
+  }
+  Future<void> _changePassword(int index) async {
+    final controller = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: Text('تغيير كلمة مرور ${_users[index]['username']}'), content: TextField(controller: controller, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة')), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))]));
+    if (ok == true && controller.text.length >= 6) { final salt = _newPasswordSalt(); setState(() { _users[index]['passwordSalt'] = salt; _users[index]['passwordHash'] = _passwordDigest(controller.text, salt); }); await _save(); }
+    controller.dispose();
+  }
+  Future<void> _editPermissions(int index) async {
+    if (authenticatedRole.value != 'manager' || _users[index]['role'] == 'manager') return;
+    final current = (_users[index]['permissions'] is List)
+        ? (_users[index]['permissions'] as List).map((e) => int.tryParse(e.toString())).whereType<int>().toSet()
+        : {..._defaultEmployeePages};
+    final selected = <int>{...current};
+    final result = await showDialog<Set<int>>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (ctx, refresh) => AlertDialog(
+        title: Text('صلاحيات ${_users[index]['username']}'),
+        content: SizedBox(width: 360, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: _pagePermissionLabels.entries.map((entry) => CheckboxListTile(
+          dense: true, contentPadding: EdgeInsets.zero, title: Text(entry.value), value: selected.contains(entry.key),
+          onChanged: (value) => refresh(() { if (value == true) { selected.add(entry.key); } else { selected.remove(entry.key); } }),
+        )).toList()))),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, selected), child: const Text('حفظ الصلاحيات'))],
+      ),
+    ));
+    if (result != null) { _users[index]['permissions'] = result.toList()..sort(); await _save(); if (mounted) setState(() {}); }
+  }
+
+  Future<void> _toggleActive(int index) async {
+    if (authenticatedRole.value != 'manager' || _users[index]['role'] == 'manager') return;
+    setState(() => _users[index]['active'] = _users[index]['active'] == false);
+    await _save();
+  }
+
+  @override
+  void dispose() { _username.dispose(); _password.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    if (authenticatedRole.value != 'manager') return const AlertDialog(content: Text('هذه الصلاحية متاحة للمدير فقط.'));
+    return AlertDialog(title: const Text('إدارة حسابات الموظفين'), content: SizedBox(width: MediaQuery.sizeOf(context).width * 0.78, child: _loading ? const Center(child: CircularProgressIndicator()) : SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      ..._users.asMap().entries.map((entry) {
+        final i = entry.key;
+        final u = entry.value;
+        return ListTile(
+          dense: true,
+          leading: Icon(u['role'] == 'manager' ? Icons.admin_panel_settings : Icons.person),
+          title: Text(u['username']?.toString() ?? ''),
+          subtitle: Text('${u['role'] == 'manager' ? 'مدير' : 'موظف'} • ${u['active'] == false ? 'معطّل' : 'نشط'}'),
+          trailing: u['role'] == 'manager' ? null : Wrap(mainAxisSize: MainAxisSize.min, children: [
+            IconButton(tooltip: 'الصلاحيات', icon: const Icon(Icons.tune), onPressed: () => _editPermissions(i)),
+            IconButton(tooltip: 'تغيير كلمة المرور', icon: const Icon(Icons.password), onPressed: () => _changePassword(i)),
+            IconButton(tooltip: u['active'] == false ? 'تفعيل الحساب' : 'تعطيل الحساب', icon: Icon(u['active'] == false ? Icons.person_off : Icons.person), onPressed: () => _toggleActive(i)),
+          ]),
+        );
+      }),
+      const Divider(), Align(alignment: Alignment.centerRight, child: Text('إضافة موظف', style: Theme.of(context).textTheme.titleMedium)), const SizedBox(height: 8), TextField(controller: _username, decoration: const InputDecoration(labelText: 'اسم المستخدم')), const SizedBox(height: 8), TextField(controller: _password, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور (6 أحرف على الأقل)')),
+    ]))), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق')), FilledButton(onPressed: _add, child: const Text('إضافة موظف'))]);
+  }
+}
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const AuthGate(child: BusinessAccountingApp()));
+}
+
+class BusinessAccountingApp extends StatelessWidget {
+  const BusinessAccountingApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -139,7 +543,7 @@ class AmmarApp extends StatelessWidget {
 
         return MaterialApp(
           debugShowCheckedModeBanner: false,
-          title: 'محاسبة حلويات عمار',
+          title: 'النظام المحاسبي',
           builder: (context, child) => Directionality(
             textDirection: TextDirection.rtl,
             child: child ?? const SizedBox.shrink(),
@@ -219,6 +623,7 @@ class _HomePageState extends State<HomePage> {
   final List<int> tabHistory = [];
   final Map<String, String> inventoryDisplayUnits = {};
   String inventoryTypeFilter = 'الكل';
+  String inventorySearchQuery = '';
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool loading = true;
   OverlayEntry? _messageOverlay;
@@ -226,8 +631,6 @@ class _HomePageState extends State<HomePage> {
 
   final Map<String, List<Map<String, dynamic>>> data = {
     'purchases': [],
-    'recipes': [],
-    'productions': [],
     'sales': [],
     'expenses': [],
     'debts': [],
@@ -239,17 +642,20 @@ class _HomePageState extends State<HomePage> {
     'items': [],
     'stockIssues': [],
     'stockAdjustments': [],
+    'auditLog': [],
+    // طابور مستقل للعمليات التي ستُرسل لاحقاً إلى جهاز المدير.
+    'syncOutbox': [],
   };
 
   // إعدادات مستقلة عن سجلات المحاسبة للحفاظ على توافق البيانات القديمة.
   Map<String, dynamic> settings = {
-    'currencySymbol': 'ل.س',
+    'currencySymbol': '',
     'displaySettings': defaultDisplaySettings(),
-    'storeName': 'حلويات عمار',
+    'storeName': 'اسم النشاط التجاري',
     'storePhone': '',
     'storeAddress': '',
     'reportPrintHeader': {
-      'content': '{اسم المحل}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}',
+      'content': '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}',
       'fontSize': 9.0,
       'lineSpacing': 3.0,
       'alignment': 'وسط',
@@ -266,7 +672,7 @@ class _HomePageState extends State<HomePage> {
     'invoiceDefaultPrintFormat': 'roll',
     'invoiceA4FontSize': 11.0,
     'invoicePrintEnding': {
-      'content': 'شكراً لثقتكم بـ{اسم المحل}',
+      'content': 'شكراً لثقتكم بـ{اسم النشاط التجاري}',
       'fontSize': 12.0,
       'lineSpacing': 2.0,
       'alignment': 'وسط',
@@ -275,27 +681,29 @@ class _HomePageState extends State<HomePage> {
     'decimalDigits': 2,
     'defaultPurchasePayment': 'نقدي',
     'defaultSalePayment': 'نقدي',
-    'defaultUnit': 'كغ',
+    'defaultUnit': 'قطعة',
     'weekStartDay': 'الاثنين',
-    'units': ['كغ', 'غرام', 'ليتر', 'مل', 'قطعة', 'علبة', 'كرتونة'],
-    'types': ['خام', 'جاهز', 'مصنّع', 'تغليف'],
+    'units': ['قطعة', 'كغ', 'غرام', 'ليتر', 'مل', 'علبة', 'كرتونة'],
+    'types': ['عام'],
   };
 
   // ترتيب القائمة الجانبية؛ النسخ الاحتياطي متاح من داخل الإعدادات فقط.
-  // تصنيع الكاتو يتم من الوصفات والتصنيع مثل بقية المنتجات.
   final List<int> drawerPageOrder = [
-    0, 1, 2, 3, 4, 5, 6, 7, 8,
+    0, 1, 2, 6, 7, 8,
     9, 10, 11, 12, 13, 14,
     17, 16,
   ];
+
+  // أرقام الصفحات القديمة محجوزة للتوافق الداخلي فقط، ولا توجد لها شاشات.
+  static const Set<int> retiredLegacyPages = {3, 4, 5};
 
   final List<String> pageNames = [
     'الرئيسية',
     'المشتريات',
     'المخزون',
-    'الوصفات',
-    'التصنيع',
-    'البضاعة الناتجة',
+    'غير مستخدم',
+    'غير مستخدم',
+    'غير مستخدم',
     'المبيعات',
     'المصاريف',
     'الديون',
@@ -340,7 +748,7 @@ class _HomePageState extends State<HomePage> {
         return values;
       }
     }
-    return ['كغ', 'غرام', 'ليتر', 'مل', 'قطعة', 'علبة', 'كرتونة', 'سم²'];
+    return ['قطعة', 'كغ', 'غرام', 'ليتر', 'مل', 'علبة', 'كرتونة'];
   }
 
   String get defaultUnit => units.contains(settings['defaultUnit']?.toString())
@@ -348,19 +756,19 @@ class _HomePageState extends State<HomePage> {
       : units.first;
 
   List<String> get types {
-    const core = ['خام', 'جاهز', 'مصنّع', 'تغليف'];
+    const core = ['عام'];
     final saved = settings['types'];
     final extras = saved is List
-        ? saved.map((e) => e.toString()).where((e) => e.trim().isNotEmpty).toList()
+        ? saved.map((e) => normalizeType(e)).where((e) => e.trim().isNotEmpty).toList()
         : <String>[];
     return {...core, ...extras}.toList();
   }
 
   Map<String, dynamic> defaultSettings() => {
-    'currencySymbol': 'ل.س',
+    'currencySymbol': '',
     'displaySettings': defaultDisplaySettings(),
     'reportPrintHeader': {
-      'content': '{اسم المحل}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}',
+      'content': '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}',
       'fontSize': 9.0,
       'lineSpacing': 3.0,
       'alignment': 'وسط',
@@ -377,7 +785,7 @@ class _HomePageState extends State<HomePage> {
     'invoiceDefaultPrintFormat': 'roll',
     'invoiceA4FontSize': 11.0,
     'invoicePrintEnding': {
-      'content': 'شكراً لثقتكم بـ{اسم المحل}',
+      'content': 'شكراً لثقتكم بـ{اسم النشاط التجاري}',
       'fontSize': 12.0,
       'lineSpacing': 2.0,
       'alignment': 'وسط',
@@ -386,10 +794,10 @@ class _HomePageState extends State<HomePage> {
     'decimalDigits': 2,
     'defaultPurchasePayment': 'نقدي',
     'defaultSalePayment': 'نقدي',
-    'defaultUnit': 'كغ',
+    'defaultUnit': 'قطعة',
     'weekStartDay': 'الاثنين',
-    'units': ['كغ', 'غرام', 'ليتر', 'مل', 'قطعة', 'علبة', 'كرتونة'],
-    'types': ['خام', 'جاهز', 'مصنّع', 'تغليف'],
+    'units': ['قطعة', 'كغ', 'غرام', 'ليتر', 'مل', 'علبة', 'كرتونة'],
+    'types': ['عام'],
   };
 
   @override
@@ -420,7 +828,7 @@ class _HomePageState extends State<HomePage> {
     final configuredDigits = int.tryParse(settings['decimalDigits']?.toString() ?? '') ?? 2;
     final digits = configuredDigits.clamp(0, 4).toInt();
     final currency = settings['currencySymbol']?.toString().trim();
-    return '${value.toStringAsFixed(digits)} ${currency == null || currency.isEmpty ? 'ل.س' : currency}';
+    return currency == null || currency.isEmpty ? value.toStringAsFixed(digits) : '${value.toStringAsFixed(digits)} $currency';
   }
 
   DateTime? parseDate(dynamic value) {
@@ -646,9 +1054,6 @@ class _HomePageState extends State<HomePage> {
         }
       } catch (_) {}
     }
-    // مفاتيح ميزة الكيس التلقائي لم تعد مستخدمة.
-    settings.remove('autoBag');
-    settings.remove('bagItemName');
 
     for (final key in data.keys) {
       final raw = prefs.getString(key);
@@ -664,34 +1069,11 @@ class _HomePageState extends State<HomePage> {
       } catch (_) {}
     }
 
-    // صنف الكيك الخام: مخزونه يقاس بالمساحة وليس بالوزن.
-    final rawCakeItems = data['items']!.where((item) => item['name'] == 'كيك خام').toList();
-    if (rawCakeItems.isEmpty) {
-      data['items']!.add({
-        'name': 'كيك خام',
-        'type': 'مصنّع',
-        'unit': 'سم²',
-        'units': <Map<String, dynamic>>[],
-        'purchasePrice': 0.0,
-        'salePrice': 0.0,
-        'isRawCake': true,
-        'date': today(),
-      });
-    } else {
-      rawCakeItems.last['type'] = 'مصنّع';
-      rawCakeItems.last['unit'] = 'سم²';
-      rawCakeItems.last['isRawCake'] = true;
-    }
-    if (settings['units'] is List && !(settings['units'] as List).contains('سم²')) {
-      (settings['units'] as List).add('سم²');
-    }
+    // مساحة العمل تبدأ بلا أصناف أو معاملات أو سجلات نشاط قديمة.
 
     // إعادة ترقيم جميع فواتير المبيعات والمشتريات مرة واحدة عند تحميل البيانات،
     // مع تحديث رقم الفاتورة في سجلات الديون المرتبطة دون تغيير المبالغ أو الحركات.
     await renumberAllInvoices();
-    // إزالة بيانات قسم قوالب الكاتو القديم بعد اعتماد التصنيع بالوصفات العامة.
-    await prefs.remove('cakeTemplates');
-
     await saveCapitalSnapshot();
     await prefs.setString('sales', jsonEncode(data['sales']));
     await prefs.setString('purchases', jsonEncode(data['purchases']));
@@ -785,15 +1167,108 @@ class _HomePageState extends State<HomePage> {
     _messageTimer = Timer(const Duration(seconds: 4), dismissEntry);
   }
 
+  String _auditActor() => authenticatedUsername.value.isEmpty
+      ? 'غير معروف'
+      : authenticatedUsername.value;
+
+  void _appendAudit(String action, String section, {String? recordId, Map<String, dynamic>? details}) {
+    final log = data['auditLog'];
+    if (log == null) return;
+    log.add(<String, dynamic>{
+      'id': 'AUD-${DateTime.now().microsecondsSinceEpoch}',
+      'action': action,
+      'section': section,
+      'recordId': recordId,
+      'user': _auditActor(),
+      'userRole': authenticatedRole.value,
+      'deviceTimestamp': DateTime.now().toIso8601String(),
+      if (details != null) 'details': details,
+    });
+    if (log.length > 5000) {
+      log.removeRange(0, log.length - 5000);
+    }
+  }
+
+  Future<String> _syncDeviceId() async {
+    final prefs = await SharedPreferences.getInstance();
+    var id = prefs.getString('sync_device_id') ?? '';
+    if (id.isEmpty) {
+      try { id = (await const AndroidId().getId())?.trim() ?? ''; } catch (_) {}
+      if (id.isEmpty) {
+        final random = math.Random.secure();
+        id = List<int>.generate(16, (_) => random.nextInt(256))
+            .map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+      }
+      await prefs.setString('sync_device_id', id);
+    }
+    return id;
+  }
+
+  // هذا الطابور ليس اتصال Bluetooth بحد ذاته؛ إنه سجل إرسال دائم
+  // بعمليات كاملة ومعرّفات تمنع تطبيق العملية نفسها مرتين عند الاستقبال.
+  Future<void> _queueSyncOperation({
+    required String action,
+    required String section,
+    required String recordId,
+    required dynamic payload,
+  }) async {
+    if (section == 'auditLog' || section == 'syncOutbox') return;
+    final queue = data['syncOutbox'];
+    if (queue == null) return;
+    final deviceId = await _syncDeviceId();
+    final now = DateTime.now().toUtc();
+    final randomPart = math.Random.secure().nextInt(0x7fffffff);
+    queue.add(<String, dynamic>{
+      'operationId': '$deviceId-${now.microsecondsSinceEpoch}-$randomPart',
+      'deviceId': deviceId,
+      'action': action, // upsert أو delete
+      'section': section,
+      'recordId': recordId,
+      'payload': payload,
+      'actor': _auditActor(),
+      'actorRole': authenticatedRole.value,
+      'createdAt': now.toIso8601String(),
+      'status': 'pending',
+      'attempts': 0,
+    });
+    if (queue.length > 2000) {
+      // لا نحذف عمليات غير مؤكدة الإرسال تلقائياً حتى لا نفقد بيانات.
+      final acknowledged = queue.where((op) => op['status'] == 'acknowledged').toList();
+      final removable = acknowledged.length.clamp(0, queue.length - 2000).toInt();
+      if (removable > 0) {
+        for (final op in acknowledged.take(removable)) { queue.remove(op); }
+      }
+    }
+  }
+
   Future<void> addRecord(
     String key,
     Map<String, dynamic> record,
   ) async {
-    setState(() => data[key]!.add(record));
+    final requiredPage = <String, int>{'purchases': 1, 'items': 14, 'expenses': 7, 'debts': 8, 'cashMovements': 9, 'customers': 12, 'suppliers': 13, 'stockIssues': 17, 'stockAdjustments': 10, 'debtPayments': 8}[key];
+    if (requiredPage != null && !hasPagePermission(requiredPage)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
+    final actor = _auditActor();
+    final auditedRecord = <String, dynamic>{
+      ...record,
+      'createdBy': actor,
+      'createdByRole': authenticatedRole.value,
+    };
+    setState(() {
+      data[key]!.add(auditedRecord);
+      _appendAudit('إضافة', key, recordId: record['id']?.toString() ?? record['invoiceId']?.toString() ?? record['expenseId']?.toString(), details: {
+        'record': Map<String, dynamic>.from(auditedRecord),
+        if (record['invoiceId'] != null) 'invoiceId': record['invoiceId'],
+      });
+    });
+    final savedRecord = Map<String, dynamic>.from(auditedRecord);
+    final recordId = savedRecord['id']?.toString() ?? savedRecord['invoiceId']?.toString() ?? savedRecord['expenseId']?.toString() ?? savedRecord['issueId']?.toString() ?? savedRecord['adjustmentId']?.toString() ?? 'row-${DateTime.now().microsecondsSinceEpoch}';
+    await _queueSyncOperation(action: 'upsert', section: key, recordId: recordId, payload: savedRecord);
     await saveData();
   }
 
   Future<void> deleteRecord(String key, int index) async {
+    final requiredPage = <String, int>{'purchases': 1, 'items': 14, 'expenses': 7, 'debts': 8, 'cashMovements': 9, 'customers': 12, 'suppliers': 13, 'stockIssues': 17, 'stockAdjustments': 10, 'debtPayments': 8}[key];
+    if (requiredPage != null && !hasPagePermission(requiredPage)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -813,7 +1288,41 @@ class _HomePageState extends State<HomePage> {
     );
 
     if (ok == true) {
-      setState(() => data[key]!.removeAt(index));
+      if (index < 0 || index >= data[key]!.length) return;
+      final removed = Map<String, dynamic>.from(data[key]![index]);
+      Map<String, dynamic>? linkedAdjustmentExpense;
+      if (key == 'stockAdjustments') {
+        final adjustmentId = removed['adjustmentId']?.toString() ?? '';
+        if (adjustmentId.isNotEmpty) {
+          final linkedIndex = data['expenses']!.indexWhere((expense) =>
+              expense['isStockAdjustment'] == true && expense['expenseId']?.toString() == adjustmentId);
+          if (linkedIndex >= 0) {
+            linkedAdjustmentExpense = Map<String, dynamic>.from(data['expenses']![linkedIndex]);
+            data['expenses']!.removeAt(linkedIndex);
+          }
+        }
+      }
+      setState(() {
+        data[key]!.removeAt(index);
+        _appendAudit('حذف', key,
+            recordId: removed['id']?.toString() ?? removed['invoiceId']?.toString() ?? removed['adjustmentId']?.toString(),
+            details: {
+              'deletedRecord': removed,
+              if (removed['invoiceNumber'] != null) 'invoiceNumber': removed['invoiceNumber'],
+              if (linkedAdjustmentExpense != null) 'linkedWasteExpense': linkedAdjustmentExpense,
+            });
+        if (linkedAdjustmentExpense != null) {
+          _appendAudit('حذف مصروف تلف مرتبط بتسوية جرد', 'expenses',
+              recordId: linkedAdjustmentExpense!['expenseId']?.toString());
+        }
+      });
+      final removedId = removed['id']?.toString() ?? removed['invoiceId']?.toString() ?? removed['expenseId']?.toString() ?? removed['issueId']?.toString() ?? removed['adjustmentId']?.toString() ?? 'row-${DateTime.now().microsecondsSinceEpoch}';
+      await _queueSyncOperation(action: 'delete', section: key, recordId: removedId, payload: {'deletedRecord': removed});
+      if (linkedAdjustmentExpense != null) {
+        await _queueSyncOperation(action: 'delete', section: 'expenses',
+            recordId: linkedAdjustmentExpense!['expenseId']?.toString() ?? removedId,
+            payload: {'deletedRecord': linkedAdjustmentExpense});
+      }
       await saveData();
     }
   }
@@ -1028,20 +1537,10 @@ class _HomePageState extends State<HomePage> {
   // ---------------- المخزون والأسعار ----------------
 
   String normalizeType(dynamic value) {
-    if (value == 'raw') return 'خام';
-    if (value == 'ready') return 'جاهز';
-    if (value == 'manufactured') return 'مصنّع';
-    if (value == 'packaging') return 'تغليف';
-    return value?.toString() ?? 'خام';
+    if (const ['raw', 'ready', 'manufactured', 'packaging', 'خام', 'جاهز', 'مصنّع', 'مصنع', 'تغليف'].contains(value)) return 'عام';
+    final normalized = value?.toString().trim() ?? '';
+    return normalized.isEmpty ? 'عام' : normalized;
   }
-
-  double packagingFactor(Map<String, dynamic> row) {
-    final factor = n(row['conversionFactor']);
-    return factor > 0 ? factor : 1;
-  }
-
-  String packagingUsageUnit(Map<String, dynamic> row) =>
-      row['usageUnit']?.toString() ?? 'قطعة';
 
   double stock(String name, String type) {
     double quantity = 0;
@@ -1050,17 +1549,7 @@ class _HomePageState extends State<HomePage> {
       if (p['name'] != name ||
           normalizeType(p['type']) != type) continue;
 
-      quantity += p.containsKey('baseQuantity')
-          ? n(p['baseQuantity'])
-          : (type == 'تغليف'
-              ? n(p['quantity']) * packagingFactor(p)
-              : n(p['quantity']));
-    }
-
-    if (type == 'مصنّع') {
-      for (final p in data['productions']!) {
-        if (p['name'] == name) quantity += n(p['quantity']);
-      }
+      quantity += p.containsKey('baseQuantity') ? n(p['baseQuantity']) : n(p['quantity']);
     }
 
     for (final s in data['sales']!) {
@@ -1069,16 +1558,6 @@ class _HomePageState extends State<HomePage> {
         quantity -= s.containsKey('baseQuantity') ? n(s['baseQuantity']) : n(s['quantity']);
       }
 
-      final packaging = s['packaging'];
-      if (packaging is List) {
-        for (final item in packaging) {
-          if (item is Map &&
-              item['name'] == name &&
-              normalizeType(item['type']) == 'تغليف') {
-            quantity -= n(item['baseQuantity'] ?? item['quantity']);
-          }
-        }
-      }
     }
 
     for (final issue in data['stockIssues']!) {
@@ -1094,19 +1573,6 @@ class _HomePageState extends State<HomePage> {
       }
     }
 
-    for (final production in data['productions']!) {
-      final consumed = production['consumed'];
-      if (consumed is! List) continue;
-
-      for (final item in consumed) {
-        if (item is Map &&
-            item['name'] == name &&
-            normalizeType(item['type']) == type) {
-          quantity -= n(item['baseQuantity'] ?? item['quantity']);
-        }
-      }
-    }
-
     return quantity;
   }
 
@@ -1118,17 +1584,7 @@ class _HomePageState extends State<HomePage> {
       result['${p['name']}|$type'] = {
         'name': p['name'],
         'type': type,
-        'unit': p['baseUnit'] ?? (type == 'تغليف'
-            ? packagingUsageUnit(p)
-            : p['unit'] ?? 'كغ'),
-      };
-    }
-
-    for (final p in data['productions']!) {
-      result['${p['name']}|مصنّع'] = {
-        'name': p['name'],
-        'type': 'مصنّع',
-        'unit': p['unit'] ?? 'كغ',
+        'unit': p['baseUnit'] ?? p['unit'] ?? defaultUnit,
       };
     }
 
@@ -1137,7 +1593,7 @@ class _HomePageState extends State<HomePage> {
       result['${item['name']}|$type'] = {
         'name': item['name'],
         'type': type,
-        'unit': item['unit'] ?? 'كغ',
+        'unit': item['unit'] ?? defaultUnit,
         'minStock': n(item['minStock']),
       };
     }
@@ -1147,7 +1603,7 @@ class _HomePageState extends State<HomePage> {
 
   List<Map<String, dynamic>> itemUnits(Map<String, dynamic>? item) {
     if (item == null) return [];
-    final base = item['unit']?.toString() ?? 'كغ';
+    final base = item['unit']?.toString() ?? defaultUnit;
     final result = <Map<String, dynamic>>[
       {'name': base, 'factor': 1.0},
     ];
@@ -1208,9 +1664,6 @@ class _HomePageState extends State<HomePage> {
     for (final p in data['purchases']!.reversed) {
       if (p['name'] == name &&
           normalizeType(p['type']) == type) {
-        if (type == 'تغليف') {
-          return n(p['price']) / packagingFactor(p);
-        }
         final factor = n(p['unitFactor']);
         return n(p['price']) * (factor > 0 ? factor : 1);
       }
@@ -1218,19 +1671,7 @@ class _HomePageState extends State<HomePage> {
     return 0;
   }
 
-  double manufacturedUnitCost(String name) {
-    for (final p in data['productions']!.reversed) {
-      if (p['name'] == name && n(p['quantity']) > 0) {
-        return n(p['totalCost']) / n(p['quantity']);
-      }
-    }
-    return 0;
-  }
-
-  double unitCost(String name, String type) {
-    if (type == 'مصنّع') return manufacturedUnitCost(name);
-    return latestPurchasePrice(name, type);
-  }
+  double unitCost(String name, String type) => latestPurchasePrice(name, type);
 
   List<String> itemNamesFor(String type) {
     final names = <String>{};
@@ -1318,25 +1759,18 @@ class _HomePageState extends State<HomePage> {
   List<Map<String, dynamic>> availableItemsForInvoice({
     required bool sale,
   }) {
-    final allowed = sale
-        ? <String>{'خام', 'جاهز', 'مصنّع'}
-        : <String>{'خام', 'جاهز', 'تغليف'};
     final result = <String, Map<String, dynamic>>{};
     for (final item in stockItems) {
       final type = normalizeType(item['type']);
-      if (allowed.contains(type)) {
-        result['${item['name']}|$type'] = Map<String, dynamic>.from(item);
-      }
+      result['${item['name']}|$type'] = Map<String, dynamic>.from(item);
     }
     for (final item in data['items']!) {
       final type = normalizeType(item['type']);
-      if (allowed.contains(type)) {
-        result['${item['name']}|$type'] = {
-          'name': item['name'],
-          'type': type,
-          'unit': item['unit'] ?? 'كغ',
-        };
-      }
+      result['${item['name']}|$type'] = {
+        'name': item['name'],
+        'type': type,
+        'unit': item['unit'] ?? 'قطعة',
+      };
     }
     return result.values.toList();
   }
@@ -1440,7 +1874,7 @@ class _HomePageState extends State<HomePage> {
           final selectedUnits = chosenItem == null
               ? <Map<String, dynamic>>[]
               : (findItem(chosenItem['name'].toString(), normalizeType(chosenItem['type'])) == null
-                  ? <Map<String, dynamic>>[{'name': chosenItem['unit']?.toString() ?? 'كغ', 'factor': 1.0}]
+                  ? <Map<String, dynamic>>[{'name': chosenItem['unit']?.toString() ?? defaultUnit, 'factor': 1.0}]
                   : itemUnits(findItem(chosenItem['name'].toString(), normalizeType(chosenItem['type']))));
           final activeUnit = selectedUnit ?? chosenItem?['unit']?.toString() ?? '';
           final activeFactor = chosenItem == null
@@ -1618,16 +2052,9 @@ class _HomePageState extends State<HomePage> {
               final Map<String, dynamic> addedItem = {
                 'name': addedRecord['name'],
                 'type': addedType,
-                'unit': addedRecord['unit'] ?? 'كغ',
+                'unit': addedRecord['unit'] ?? defaultUnit,
                 'minStock': n(addedRecord['minStock']),
               };
-              final allowed = sale
-                  ? <String>{'خام', 'جاهز', 'مصنّع'}
-                  : <String>{'خام', 'جاهز', 'تغليف'};
-              if (!allowed.contains(addedType)) {
-                msg('تمت إضافة الصنف، لكن تصنيفه غير متاح في هذه الفاتورة');
-                return;
-              }
               if (!items.any((entry) => invoiceChoice(entry) == invoiceChoice(addedItem))) items.add(addedItem);
               final addedChoice = invoiceChoice(addedItem);
               final unitPrice = sale
@@ -1635,7 +2062,7 @@ class _HomePageState extends State<HomePage> {
                   : defaultPurchasePrice(addedRecord['name'].toString(), addedType);
               refresh(() {
                 selectedChoice = addedChoice;
-                selectedUnit = addedItem['unit']?.toString() ?? 'كغ';
+                selectedUnit = addedItem['unit']?.toString() ?? defaultUnit;
                 priceController.text = unitPrice == 0 ? '' : unitPrice.toString();
               });
               return;
@@ -1645,7 +2072,7 @@ class _HomePageState extends State<HomePage> {
             final name = item['name'].toString();
             final type = normalizeType(item['type']);
             final unitPrice = sale ? defaultSalePrice(name, type) : defaultPurchasePrice(name, type);
-            final baseUnit = item['unit']?.toString() ?? 'كغ';
+            final baseUnit = item['unit']?.toString() ?? defaultUnit;
             refresh(() {
               selectedChoice = chosen;
               selectedUnit = baseUnit;
@@ -1780,8 +2207,8 @@ class _HomePageState extends State<HomePage> {
                             lines.add({
                               'name': item['name'],
                               'type': normalizeType(item['type']),
-                              'unit': activeUnit.isEmpty ? (item['unit'] ?? 'كغ') : activeUnit,
-                              'baseUnit': item['unit'] ?? 'كغ',
+                              'unit': activeUnit.isEmpty ? (item['unit'] ?? defaultUnit) : activeUnit,
+                              'baseUnit': item['unit'] ?? defaultUnit,
                               'unitFactor': activeFactor,
                               'quantity': quantity,
                               'baseQuantity': quantity / activeFactor,
@@ -1838,7 +2265,7 @@ class _HomePageState extends State<HomePage> {
                                 final lineItem = findItem(line['name'].toString(), normalizeType(line['type']));
                                 final availableUnits = itemUnits(lineItem);
                                 final unitNames = availableUnits.map((u) => u['name'].toString()).toList();
-                                final currentUnit = line['unit']?.toString() ?? line['baseUnit']?.toString() ?? 'كغ';
+                                final currentUnit = line['unit']?.toString() ?? line['baseUnit']?.toString() ?? defaultUnit;
                                 if (!unitNames.contains(currentUnit)) unitNames.add(currentUnit);
                                 final edited = await form(
                                   title: 'تعديل صنف الفاتورة',
@@ -1998,6 +2425,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> addPurchase() async {
+    if (!hasPagePermission(1)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final items = availableItemsForInvoice(sale: false);
     if (items.isEmpty) {
       msg('أضف الأصناف من صفحة الأصناف أولاً');
@@ -2015,28 +2443,7 @@ class _HomePageState extends State<HomePage> {
     final linesFromDialog = (invoice['lines'] as List)
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
-    final lines = <Map<String, dynamic>>[];
-    for (final selectedLine in linesFromDialog) {
-      if (selectedLine['type'] == 'تغليف') {
-        final conversion = await form(
-          title: 'إعداد تحويل مادة التغليف: ${selectedLine['name']}',
-          fields: [
-            FormInput('usageUnit', 'وحدة الاستهلاك',
-                options: const ['قطعة', 'علبة', 'كرتونة'], initial: 'قطعة'),
-            FormInput('conversionFactor', 'كم وحدة استهلاك في وحدة الشراء؟', numeric: true),
-          ],
-        );
-        if (conversion == null) return;
-        final factor = n(conversion['conversionFactor']);
-        if (factor <= 0) {
-          msg('أدخل معامل تحويل صحيحاً');
-          return;
-        }
-        selectedLine['usageUnit'] = conversion['usageUnit'];
-        selectedLine['conversionFactor'] = factor;
-      }
-      lines.add(selectedLine);
-    }
+    final lines = linesFromDialog;
     if (lines.isEmpty) return;
 
     final invoiceNumber = nextInvoiceNumber('purchases');
@@ -2060,9 +2467,16 @@ class _HomePageState extends State<HomePage> {
               'invoiceId': invoiceId,
               'invoiceNumber': invoiceNumber,
               'invoiceTotal': invoiceTotal,
+              'createdBy': authenticatedUsername.value.isEmpty ? 'غير معروف' : authenticatedUsername.value,
+              'createdByRole': authenticatedRole.value,
             })
         .toList();
-    setState(() => data['purchases']!.addAll(invoiceRows));
+    setState(() {
+      data['purchases']!.addAll(invoiceRows);
+      _appendAudit('إنشاء فاتورة', 'purchases', recordId: invoiceId, details: {'invoiceNumber': invoiceNumber, 'rows': invoiceRows.length, 'total': invoiceTotal});
+    });
+    await _queueSyncOperation(action: 'upsert', section: 'purchases', recordId: invoiceId,
+      payload: {'invoiceId': invoiceId, 'invoiceNumber': invoiceNumber, 'rows': invoiceRows});
     await saveData();
 
     if (n(header['balance']) > 0.000001) {
@@ -2082,6 +2496,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> addSale() async {
+    if (!hasPagePermission(6)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
+    if (!await _trialAllows('المبيعات')) return;
     final items = availableItemsForInvoice(sale: true);
     if (items.isEmpty) {
       msg('لا توجد أصناف متاحة للبيع');
@@ -2112,25 +2528,6 @@ class _HomePageState extends State<HomePage> {
     }
     if (lines.isEmpty) return;
 
-    final packagingTotals = <String, double>{};
-    for (final line in lines) {
-      final used = line['packaging'];
-      if (used is! List) continue;
-      for (final package in used) {
-        if (package is! Map) continue;
-        final packageName = package['name'].toString();
-        packagingTotals[packageName] =
-            (packagingTotals[packageName] ?? 0) + n(package['quantity']);
-      }
-    }
-    for (final entry in packagingTotals.entries) {
-      final availablePackaging = stock(entry.key, 'تغليف');
-      if (entry.value > availablePackaging + 0.0000001) {
-        msg('مخزون التغليف غير كافٍ من ${entry.key}. المتوفر: $availablePackaging');
-        return;
-      }
-    }
-
     final invoiceNumber = nextInvoiceNumber('sales');
     final invoiceId = newInvoiceId('SAL');
     final createdAt = DateTime.now().toIso8601String();
@@ -2154,9 +2551,16 @@ class _HomePageState extends State<HomePage> {
               'invoiceId': invoiceId,
               'invoiceNumber': invoiceNumber,
               'invoiceTotal': invoiceTotal,
+              'createdBy': authenticatedUsername.value.isEmpty ? 'غير معروف' : authenticatedUsername.value,
+              'createdByRole': authenticatedRole.value,
             })
         .toList();
-    setState(() => data['sales']!.addAll(invoiceRows));
+    setState(() {
+      data['sales']!.addAll(invoiceRows);
+      _appendAudit('إنشاء فاتورة', 'sales', recordId: invoiceId, details: {'invoiceNumber': invoiceNumber, 'rows': invoiceRows.length, 'total': invoiceTotal});
+    });
+    await _queueSyncOperation(action: 'upsert', section: 'sales', recordId: invoiceId,
+      payload: {'invoiceId': invoiceId, 'invoiceNumber': invoiceNumber, 'rows': invoiceRows});
     await saveData();
 
     if (n(header['balance']) > 0.000001 && party != 'زبون نقدي') {
@@ -2191,775 +2595,14 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  // ---------------- الوصفات ----------------
-
-  Future<List<Map<String, dynamic>>?> recipeIngredientsEditor({
-    List<Map<String, dynamic>> initialIngredients = const [],
-  }) async {
-    final available = stockItems
-        .where((item) => normalizeType(item['type']) != 'تغليف')
-        .map((item) => Map<String, dynamic>.from(item))
-        .toList();
-
-    for (final ingredient in initialIngredients) {
-      final name = ingredient['name']?.toString() ?? '';
-      final type = normalizeType(ingredient['type']);
-      if (name.isEmpty) continue;
-      if (!available.any((item) => item['name'] == name && normalizeType(item['type']) == type)) {
-        available.add({
-          'name': name,
-          'type': type,
-          'unit': ingredient['baseUnit'] ?? ingredient['unit'] ?? 'كغ',
-        });
-      }
-    }
-
-    if (available.isEmpty) {
-      msg('أدخل مشتريات أو سجّل إنتاجاً أولاً');
-      return null;
-    }
-
-    String label(Map<String, dynamic> item) =>
-        '${item['name']} — ${normalizeType(item['type'])}';
-
-    final rows = <Map<String, dynamic>>[];
-    for (final ingredient in initialIngredients) {
-      final name = ingredient['name']?.toString() ?? '';
-      final type = normalizeType(ingredient['type']);
-      final index = available.indexWhere((item) => item['name'] == name && normalizeType(item['type']) == type);
-      if (index < 0) continue;
-      rows.add({
-        'selected': index.toString(),
-        'controller': TextEditingController(text: n(ingredient['quantity']).toString()),
-        'unit': ingredient['unit']?.toString() ?? available[index]['unit']?.toString() ?? 'كغ',
-        'savedFactor': n(ingredient['unitFactor']) > 0 ? n(ingredient['unitFactor']) : 1.0,
-      });
-    }
-    if (rows.isEmpty) {
-      rows.add({
-        'selected': '0',
-        'controller': TextEditingController(),
-        'unit': available.first['unit']?.toString() ?? 'كغ',
-        'savedFactor': 1.0,
-      });
-    }
-
-    final result = await showDialog<List<Map<String, dynamic>>>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, refresh) => AlertDialog(
-          title: const Text('مكونات الوصفة'),
-          content: SizedBox(
-            width: 460,
-            height: 480,
-            child: Column(
-              children: [
-                const Text('اختر المادة والكمية والوحدة في النافذة نفسها.'),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: rows.length,
-                    itemBuilder: (context, index) {
-                      final row = rows[index];
-                      final selectedIndex = int.tryParse(row['selected'].toString()) ?? 0;
-                      final safeIndex = selectedIndex >= 0 && selectedIndex < available.length ? selectedIndex : 0;
-                      final item = available[safeIndex];
-                      final definition = findItem(item['name'].toString(), normalizeType(item['type']));
-                      final unitOptions = itemUnits(definition);
-                      if (unitOptions.isEmpty) unitOptions.add({'name': item['unit']?.toString() ?? 'كغ', 'factor': 1.0});
-                      final currentUnit = row['unit']?.toString() ?? item['unit']?.toString() ?? 'كغ';
-                      if (!unitOptions.any((entry) => entry['name'] == currentUnit)) {
-                        unitOptions.add({'name': currentUnit, 'factor': n(row['savedFactor']) > 0 ? n(row['savedFactor']) : 1.0});
-                      }
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 9),
-                        child: Padding(
-                          padding: const EdgeInsets.all(9),
-                          child: Column(
-                            children: [
-                              Row(children: [
-                                Expanded(
-                                  child: searchableDropdownField(
-                                    value: safeIndex.toString(),
-                                    options: List.generate(available.length, (i) => i.toString()),
-                                    labels: {for (final entry in available.asMap().entries) entry.key.toString(): label(entry.value)},
-                                    decoration: const InputDecoration(labelText: 'المادة', border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 9, vertical: 9)),
-                                    onChanged: (value) {
-                                      if (value == null) return;
-                                      final nextIndex = int.tryParse(value) ?? 0;
-                                      if (nextIndex < 0 || nextIndex >= available.length) return;
-                                      final nextItem = available[nextIndex];
-                                      final nextUnits = itemUnits(findItem(nextItem['name'].toString(), normalizeType(nextItem['type'])));
-                                      if (nextUnits.isEmpty) nextUnits.add({'name': nextItem['unit']?.toString() ?? 'كغ', 'factor': 1.0});
-                                      refresh(() {
-                                        row['selected'] = value;
-                                        row['unit'] = nextItem['unit']?.toString() ?? 'كغ';
-                                        row['savedFactor'] = nextUnits.isNotEmpty ? n(nextUnits.first['factor']) : 1.0;
-                                      });
-                                    },
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: 'حذف المكون',
-                                  onPressed: () {
-                                    if (rows.length == 1) {
-                                      (row['controller'] as TextEditingController).clear();
-                                      return;
-                                    }
-                                    (row['controller'] as TextEditingController).dispose();
-                                    refresh(() => rows.removeAt(index));
-                                  },
-                                  icon: const Icon(Icons.delete_outline, color: Colors.red),
-                                ),
-                              ]),
-                              const SizedBox(height: 8),
-                              Row(children: [
-                                Expanded(
-                                  flex: 3,
-                                  child: TextField(
-                                    controller: row['controller'] as TextEditingController,
-                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                    decoration: const InputDecoration(labelText: 'الكمية', border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 9, vertical: 12)),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  flex: 2,
-                                  child: searchableDropdownField(
-                                    value: unitOptions.any((entry) => entry['name'] == currentUnit) ? currentUnit : unitOptions.first['name'].toString(),
-                                    options: unitOptions.map((entry) => entry['name'].toString()).toList(),
-                                    decoration: const InputDecoration(labelText: 'الوحدة', border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 9, vertical: 12)),
-                                    onChanged: (value) {
-                                      if (value == null) return;
-                                      final configured = itemUnits(definition).any((entry) => entry['name'] == value);
-                                      final saved = unitOptions.firstWhere((entry) => entry['name'] == value);
-                                      final factor = configured ? unitFactor(definition, value) : n(saved['factor']);
-                                      refresh(() {
-                                        row['unit'] = value;
-                                        row['savedFactor'] = factor > 0 ? factor : 1.0;
-                                      });
-                                    },
-                                  ),
-                                ),
-                              ]),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () => refresh(() => rows.add({
-                      'selected': '0',
-                      'controller': TextEditingController(),
-                      'unit': available.first['unit']?.toString() ?? 'كغ',
-                      'savedFactor': 1.0,
-                    })),
-                    icon: const Icon(Icons.add),
-                    label: const Text('إضافة مكوّن'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
-            FilledButton(
-              onPressed: () {
-                final ingredients = <Map<String, dynamic>>[];
-                for (final row in rows) {
-                  final index = int.tryParse(row['selected'].toString());
-                  if (index == null || index < 0 || index >= available.length) {
-                    msg('اختر مادة صحيحة');
-                    return;
-                  }
-                  final quantity = n((row['controller'] as TextEditingController).text);
-                  final item = available[index];
-                  final unit = row['unit']?.toString() ?? item['unit']?.toString() ?? 'كغ';
-                  final definition = findItem(item['name'].toString(), normalizeType(item['type']));
-                  final configuredUnits = itemUnits(definition);
-                  final hasConfiguredUnit = configuredUnits.any((entry) => entry['name'] == unit);
-                  final savedFactor = n(row['savedFactor']);
-                  final configuredFactor = hasConfiguredUnit ? unitFactor(definition, unit) : 1.0;
-                  final factor = savedFactor > 0 ? savedFactor : configuredFactor;
-                  if (quantity <= 0 || factor <= 0) {
-                    msg('أدخل كمية ووحدة صحيحتين لكل مكوّن');
-                    return;
-                  }
-                  ingredients.add({
-                    'name': item['name'],
-                    'type': normalizeType(item['type']),
-                    'quantity': quantity,
-                    'unit': unit,
-                    'unitFactor': factor,
-                    'baseUnit': item['unit'] ?? 'كغ',
-                    'baseQuantity': quantity / factor,
-                  });
-                }
-                if (ingredients.isEmpty) {
-                  msg('يجب إضافة مكوّن واحد على الأقل');
-                  return;
-                }
-                Navigator.pop(dialogContext, ingredients);
-              },
-              child: const Text('حفظ المكونات'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    for (final row in rows) {
-      (row['controller'] as TextEditingController).dispose();
-    }
-    return result;
-  }
-
-  Future<void> addRecipe() async {
-    final manufacturedNames = data['items']!
-        .where((item) => normalizeType(item['type']) == 'مصنّع')
-        .map((item) => item['name'].toString())
-        .where((name) => name.trim().isNotEmpty)
-        .toSet()
-        .toList();
-    if (manufacturedNames.isEmpty) {
-      msg('أضف الأصناف المصنعة من صفحة الأصناف أولاً');
-      return;
-    }
-    final v = await form(
-      title: 'بيانات الوصفة',
-      fields: [
-        FormInput('name', 'اسم المنتج المصنع', options: manufacturedNames),
-        FormInput('baseOutput', 'كمية الناتج المرجعية (بالوحدة الأساسية للصنف)', numeric: true),
-      ],
-    );
-    if (v == null) return;
-    final name = (v['name'] ?? '').trim();
-    final isRawCakeRecipe = name == 'كيك خام';
-    final recipeOutputUnit = findItem(name, 'مصنّع')?['unit']?.toString() ?? (isRawCakeRecipe ? 'سم²' : defaultUnit);
-    final baseOutput = isRawCakeRecipe ? 2400.0 : n(v['baseOutput']);
-    if (name.isEmpty || baseOutput <= 0) {
-      msg('كمية الناتج المرجعية يجب أن تكون أكبر من صفر');
-      return;
-    }
-    if (data['recipes']!.any((recipe) => recipe['name'] == name)) {
-      msg('توجد وصفة بهذا الاسم مسبقاً');
-      return;
-    }
-    final ingredients = await recipeIngredientsEditor();
-    if (ingredients == null) return;
-    await addRecord('recipes', {
-      'name': name,
-      'unit': recipeOutputUnit,
-      'baseOutput': baseOutput,
-      'quantity': baseOutput,
-      'ingredients': ingredients,
-      'isRawCake': isRawCakeRecipe,
-      'date': today(),
-    });
-    msg('تم حفظ الوصفة ومكوناتها');
-  }
-
-  Future<void> editRecipe(Map<String, dynamic> recipe) async {
-    final manufacturedNames = data['items']!
-        .where((item) => normalizeType(item['type']) == 'مصنّع')
-        .map((item) => item['name'].toString())
-        .where((name) => name.trim().isNotEmpty)
-        .toSet()
-        .toList();
-    final oldName = recipe['name']?.toString() ?? '';
-    if (oldName.isNotEmpty && !manufacturedNames.contains(oldName)) manufacturedNames.insert(0, oldName);
-    if (manufacturedNames.isEmpty) {
-      msg('أضف الأصناف المصنعة من صفحة الأصناف أولاً');
-      return;
-    }
-    final details = await form(
-      title: 'تعديل بيانات الوصفة',
-      fields: [
-        FormInput('name', 'اسم المنتج المصنع', options: manufacturedNames, initial: oldName),
-        FormInput('baseOutput', 'كمية الناتج المرجعية (بالوحدة الأساسية للصنف)', initial: (recipe['baseOutput'] ?? recipe['quantity'] ?? '').toString(), numeric: true),
-      ],
-    );
-    if (details == null) return;
-    final newName = (details['name'] ?? '').trim();
-    final isRawCakeRecipe = newName == 'كيك خام';
-    final recipeOutputUnit = findItem(newName, 'مصنّع')?['unit']?.toString() ?? (isRawCakeRecipe ? 'سم²' : recipe['unit']?.toString() ?? defaultUnit);
-    final baseOutput = isRawCakeRecipe ? 2400.0 : n(details['baseOutput']);
-    if (newName.isEmpty || baseOutput <= 0) {
-      msg('أدخل اسم الوصفة وكمية ناتج صحيحة');
-      return;
-    }
-    if (data['recipes']!.any((other) => !identical(other, recipe) && other['name'] == newName)) {
-      msg('توجد وصفة أخرى بالاسم نفسه');
-      return;
-    }
-    final oldIngredients = (recipe['ingredients'] is List)
-        ? (recipe['ingredients'] as List).whereType<Map>().map((entry) => Map<String, dynamic>.from(entry)).toList()
-        : <Map<String, dynamic>>[];
-    final ingredients = await recipeIngredientsEditor(initialIngredients: oldIngredients);
-    if (ingredients == null) return;
-    setState(() {
-      recipe['name'] = newName;
-      recipe['unit'] = recipeOutputUnit;
-      recipe['baseOutput'] = baseOutput;
-      recipe['quantity'] = baseOutput;
-      recipe['ingredients'] = ingredients;
-      recipe['isRawCake'] = isRawCakeRecipe;
-      recipe['updatedDate'] = today();
-      if (oldName != newName) {
-        for (final production in data['productions']!) {
-          if (production['name'] == oldName) production['name'] = newName;
-        }
-      }
-    });
-    await saveData();
-    msg('تم تعديل الوصفة ومكوناتها');
-  }
-
-  Future<void> deleteRecipe(Map<String, dynamic> recipe) async {
-    final name = recipe['name']?.toString() ?? 'هذه الوصفة';
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('تأكيد حذف الوصفة'),
-        content: Text('هل تريد حذف وصفة "$name"؟ لن تُحذف سجلات التصنيع السابقة.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('حذف')),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    setState(() => data['recipes']!.remove(recipe));
-    await saveData();
-    msg('تم حذف الوصفة مع الاحتفاظ بسجلات التصنيع السابقة');
-  }
-
-  // ---------------- التصنيع ----------------
-
-  Future<void> addProduction({Map<String, dynamic>? existing, String? presetRecipeName}) async {
-    final recipes = data['recipes']!
-        .where((r) => r['ingredients'] is List && (r['ingredients'] as List).isNotEmpty)
-        .toList();
-    if (existing != null && !recipes.any((r) => r['name'] == existing['name'])) {
-      recipes.add({
-        'name': existing['name'], 'unit': existing['unit'] ?? defaultUnit,
-        'baseOutput': existing['quantity'], 'ingredients': existing['consumed'] ?? [],
-      });
-    }
-    if (recipes.isEmpty) {
-      msg('أنشئ وصفة تحتوي على مكونات أولاً');
-      return;
-    }
-
-    Map<String, String>? recipeChoice;
-    if (presetRecipeName == null) {
-      recipeChoice = await form(
-        title: 'اختيار وصفة التصنيع',
-        fields: [
-          FormInput('recipe', 'الوصفة',
-              options: recipes.map((r) => r['name'].toString()).toList(),
-              initial: existing?['name']?.toString()),
-        ],
-      );
-      if (recipeChoice == null) return;
-    } else if (!recipes.any((r) => r['name'] == presetRecipeName)) {
-      msg('الوصفة المرتبطة بهذا القالب غير موجودة؛ عدّل ربط الوصفة أولاً');
-      return;
-    }
-
-    final selectedRecipeName = presetRecipeName ?? recipeChoice!['recipe'];
-    final recipe = recipes.firstWhere((r) => r['name'] == selectedRecipeName);
-    final isRawCakeRecipe = recipe['isRawCake'] == true || recipe['name'] == 'كيك خام';
-    final outputItem = findItem(recipe['name'].toString(), 'مصنّع');
-    final outputBaseUnit = outputItem?['unit']?.toString() ?? recipe['unit']?.toString() ?? defaultUnit;
-    final outputUnits = isRawCakeRecipe
-        ? <Map<String, dynamic>>[]
-        : itemUnits(outputItem).isNotEmpty
-            ? itemUnits(outputItem)
-            : <Map<String, dynamic>>[{'name': outputBaseUnit, 'factor': 1.0}];
-    final existingOutputUnit = existing?['outputUnit']?.toString() ?? outputBaseUnit;
-    final selected = await form(
-      title: isRawCakeRecipe ? 'إنتاج الكيك الخام' : 'كمية وتفاصيل التصنيع',
-      fields: [
-        FormInput('quantity', isRawCakeRecipe ? 'عدد الصواني (60 × 40 سم)' : 'كمية الناتج الفعلية', numeric: true,
-            initial: isRawCakeRecipe
-                ? (n(existing?['quantity']) > 0 ? (n(existing?['quantity']) / 2400).toString() : '1')
-                : n(existing?['outputQuantity'] ?? existing?['quantity'] ?? recipe['baseOutput']).toString()),
-        if (!isRawCakeRecipe)
-          FormInput('outputUnit', 'وحدة الناتج', options: outputUnits.map((entry) => entry['name'].toString()).toList(), initial: outputUnits.any((entry) => entry['name'] == existingOutputUnit) ? existingOutputUnit : outputBaseUnit),
-        FormInput('note', 'ملاحظات', initial: existing?['note']?.toString() ?? '', required: false),
-        FormInput('date', 'تاريخ التصنيع', initial: existing?['date']?.toString() ?? today(), isDate: true),
-      ],
-    );
-    if (selected == null) return;
-
-    final enteredOutput = n(selected['quantity']);
-    final selectedOutputUnit = isRawCakeRecipe ? 'سم²' : (selected['outputUnit'] ?? outputBaseUnit);
-    final configuredOutputFactor = isRawCakeRecipe ? 1.0 : (outputUnits.firstWhere((entry) => entry['name'] == selectedOutputUnit, orElse: () => {'factor': 1.0})['factor'] as num).toDouble();
-    final savedOutputFactor = n(existing?['outputUnitFactor']);
-    final selectedOutputFactor = !isRawCakeRecipe && existing != null && selectedOutputUnit == existing['outputUnit'] && savedOutputFactor > 0
-        ? savedOutputFactor
-        : configuredOutputFactor;
-    final actualOutput = isRawCakeRecipe ? enteredOutput * 2400.0 : enteredOutput / (selectedOutputFactor > 0 ? selectedOutputFactor : 1.0);
-    final baseOutput = n(recipe['baseOutput']);
-
-    if (enteredOutput <= 0 || actualOutput <= 0 || baseOutput <= 0 ||
-        (isRawCakeRecipe && enteredOutput != enteredOutput.roundToDouble())) {
-      msg(isRawCakeRecipe ? 'أدخل عدداً صحيحاً من الصواني' : 'تحقق من كمية الناتج');
-      return;
-    }
-
-    final factor = actualOutput / baseOutput;
-    final available = stockItems
-        .where((e) => e['type'] != 'تغليف')
-        .toList();
-
-    for (final ingredient in recipe['ingredients']) {
-      if (!available.any((item) =>
-          item['name'] == ingredient['name'] &&
-          item['type'] == ingredient['type'])) {
-        available.add({
-          'name': ingredient['name'],
-          'type': ingredient['type'],
-          'unit': ingredient['unit'] ?? 'كغ',
-        });
-      }
-    }
-
-    String itemLabel(Map<String, dynamic> item) =>
-        '${item['name']} — ${item['type']}';
-
-    final rows = <Map<String, dynamic>>[];
-
-    final startingIngredients = existing != null && existing['consumed'] is List
-        ? (existing['consumed'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
-        : (recipe['ingredients'] as List).whereType<Map>().map((ingredient) => <String, dynamic>{
-            ...Map<String, dynamic>.from(ingredient),
-            'quantity': n(ingredient['quantity']) * factor,
-          }).toList();
-    for (final ingredient in startingIngredients) {
-      if (!available.any((item) => item['name'] == ingredient['name'] && normalizeType(item['type']) == normalizeType(ingredient['type']))) {
-        available.add({
-          'name': ingredient['name'],
-          'type': normalizeType(ingredient['type']),
-          'unit': ingredient['unit'] ?? 'كغ',
-        });
-      }
-    }
-    for (final ingredient in startingIngredients) {
-      final index = available.indexWhere((item) =>
-          item['name'] == ingredient['name'] &&
-          normalizeType(item['type']) == normalizeType(ingredient['type']));
-      if (index >= 0) {
-        rows.add({
-          'selected': index.toString(),
-          'controller': TextEditingController(text: n(ingredient['quantity']).toString()),
-          'unit': ingredient['unit'] ?? 'كغ',
-          'unitFactor': n(ingredient['unitFactor']) > 0 ? n(ingredient['unitFactor']) : 1.0,
-        });
-      }
-    }
-
-    if (rows.isEmpty) {
-      rows.add({
-        'selected': '0',
-        'controller': TextEditingController(),
-        'unit': available.first['unit'] ?? 'كغ',
-        'unitFactor': 1.0,
-      });
-    }
-
-    final actualIngredients =
-        await showDialog<List<Map<String, dynamic>>>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, refresh) => AlertDialog(
-          title: const Text('مكونات دفعة التصنيع'),
-          content: SizedBox(
-            width: 450,
-            height: 480,
-            child: Column(
-              children: [
-                const Text(
-                  'عدّل الكميات حسب الاستهلاك الفعلي، '
-                  'وأضف أو احذف أي مكوّن لهذه الدفعة.',
-                ),
-                const SizedBox(height: 10),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: rows.length,
-                    itemBuilder: (context, index) {
-                      final row = rows[index];
-                      final selectedIndex =
-                          int.tryParse(row['selected'].toString()) ?? 0;
-                      final safeIndex = selectedIndex >= 0 &&
-                              selectedIndex < available.length
-                          ? selectedIndex
-                          : 0;
-                      final item = available[safeIndex];
-                      final productionUnits = itemUnits(findItem(item['name'].toString(), normalizeType(item['type'])));
-                      if (productionUnits.isEmpty) productionUnits.add({'name': item['unit']?.toString() ?? 'كغ', 'factor': 1.0});
-
-                      return Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: Column(
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: searchableDropdownField(
-                                      value: safeIndex.toString(),
-                                      options: List.generate(available.length, (i) => i.toString()),
-                                      labels: {for (final entry in available.asMap().entries) entry.key.toString(): itemLabel(entry.value)},
-                                      decoration: const InputDecoration(labelText: 'المادة', border: OutlineInputBorder()),
-                                      onChanged: (value) {
-                                        if (value != null) {
-                                          refresh(() {
-                                            row['selected'] = value;
-                                            final nextIndex = int.tryParse(value) ?? 0;
-                                            if (nextIndex >= 0 && nextIndex < available.length) {
-                                              row['unit'] = available[nextIndex]['unit']?.toString() ?? 'كغ';
-                                              row['unitFactor'] = 1.0;
-                                            }
-                                          });
-                                        }
-                                      },
-                                    ),
-                                  ),
-                                  IconButton(
-                                    onPressed: () {
-                                      refresh(() => rows.removeAt(index));
-                                    },
-                                    icon: const Icon(
-                                      Icons.delete_outline,
-                                      color: Colors.red,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              TextField(
-                                controller: row['controller'],
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                  decimal: true,
-                                ),
-                                decoration: InputDecoration(
-                                  labelText: 'الكمية الفعلية (${row['unit'] ?? item['unit']})',
-                                  border: const OutlineInputBorder(),
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              searchableDropdownField(
-                                value: productionUnits.any((u) => u['name'] == row['unit']) ? row['unit'] as String : (item['unit']?.toString() ?? productionUnits.first['name'].toString()),
-                                options: productionUnits.map((u) => u['name'].toString()).toList(),
-                                decoration: const InputDecoration(labelText: 'وحدة الكمية', border: OutlineInputBorder()),
-                                onChanged: (value) {
-                                  if (value == null) return;
-                                  final definition = findItem(item['name'].toString(), normalizeType(item['type']));
-                                  refresh(() {
-                                    row['unit'] = value;
-                                    row['unitFactor'] = unitFactor(definition, value);
-                                  });
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      refresh(() {
-                        rows.add({
-                          'selected': '0',
-                          'controller': TextEditingController(),
-                          'unit': available.first['unit'] ?? 'كغ',
-                          'unitFactor': 1.0,
-                        });
-                      });
-                    },
-                    icon: const Icon(Icons.add),
-                    label: const Text('إضافة مكوّن جديد'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final result = <Map<String, dynamic>>[];
-
-                for (final row in rows) {
-                  final index = int.tryParse(row['selected'].toString());
-                  if (index == null ||
-                      index < 0 ||
-                      index >= available.length) {
-                    msg('اختر مادة صحيحة');
-                    return;
-                  }
-
-                  final quantity = n(
-                    (row['controller'] as TextEditingController).text,
-                  );
-
-                  if (quantity <= 0) {
-                    msg('أدخل كمية صحيحة لكل مكوّن');
-                    return;
-                  }
-
-                  final item = available[index];
-                  final selectedUnit = row['unit']?.toString() ?? item['unit']?.toString() ?? 'كغ';
-                  final itemDefinition = findItem(item['name'].toString(), normalizeType(item['type']));
-                  final configuredUnit = itemUnits(itemDefinition).any((entry) => entry['name'] == selectedUnit);
-                  final savedFactor = n(row['unitFactor']);
-                  final conversion = configuredUnit && (savedFactor <= 0 || selectedUnit != row['unit'])
-                      ? unitFactor(itemDefinition, selectedUnit)
-                      : (savedFactor > 0 ? savedFactor : unitFactor(itemDefinition, selectedUnit));
-                  result.add({
-                    'name': item['name'],
-                    'type': item['type'],
-                    'unit': selectedUnit,
-                    'unitFactor': conversion,
-                    'quantity': quantity,
-                    'baseQuantity': quantity / (conversion > 0 ? conversion : 1),
-                  });
-                }
-
-                if (result.isEmpty) {
-                  msg('أضف مكوناً واحداً على الأقل');
-                  return;
-                }
-
-                Navigator.pop(dialogContext, result);
-              },
-              child: const Text('اعتماد المكونات'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    for (final row in rows) {
-      (row['controller'] as TextEditingController).dispose();
-    }
-
-    if (actualIngredients == null) return;
-
-    final requiredByItem = <String, double>{};
-    final consumed = <Map<String, dynamic>>[];
-    double totalCost = 0;
-
-    for (final ingredient in actualIngredients) {
-      final name = ingredient['name'].toString();
-      final type = normalizeType(ingredient['type']);
-      final unit = ingredient['unit']?.toString() ?? 'كغ';
-      final savedFactor = n(ingredient['unitFactor']);
-      final definition = findItem(name, type);
-      final configuredUnit = itemUnits(definition).any((entry) => entry['name'] == unit);
-      final factor = savedFactor > 0 ? savedFactor : (configuredUnit ? unitFactor(definition, unit) : 1.0);
-      final enteredQuantity = n(ingredient['quantity']);
-      final baseQuantity = n(ingredient['baseQuantity']) > 0
-          ? n(ingredient['baseQuantity'])
-          : enteredQuantity / (factor > 0 ? factor : 1.0);
-      final key = '$name|||$type';
-      requiredByItem[key] = (requiredByItem[key] ?? 0) + baseQuantity;
-      final cost = unitCost(name, type);
-      consumed.add({
-        'name': name,
-        'type': type,
-        'quantity': enteredQuantity,
-        'unit': unit,
-        'unitFactor': factor,
-        'baseUnit': definition?['unit'] ?? ingredient['baseUnit'] ?? unit,
-        'baseQuantity': baseQuantity,
-        'unitCost': cost,
-        'totalCost': baseQuantity * cost,
-      });
-      totalCost += baseQuantity * cost;
-    }
-
-    for (final entry in requiredByItem.entries) {
-      final parts = entry.key.split('|||');
-      final name = parts[0];
-      final type = parts.length > 1 ? parts[1] : 'خام';
-      var availableQuantity = stock(name, type);
-      if (existing != null && existing['consumed'] is List) {
-        for (final old in (existing['consumed'] as List).whereType<Map>()) {
-          if (old['name'] == name && normalizeType(old['type']) == type) {
-            availableQuantity += n(old['baseQuantity'] ?? old['quantity']);
-          }
-        }
-        if (type == 'مصنّع' && existing['name'] == name) {
-          availableQuantity -= n(existing['quantity']);
-        }
-      }
-      if (entry.value > availableQuantity + 0.0000001) {
-        msg('المخزون غير كافٍ من $name. المتوفر: $availableQuantity');
-        return;
-      }
-    }
-
-    if (existing != null) {
-      final oldProduct = existing['name']?.toString() ?? '';
-      final oldOutput = n(existing['quantity']);
-      final remainingAfterRemovingOldOutput = stock(oldProduct, 'مصنّع') - oldOutput;
-      final resultingOldProductStock = oldProduct == recipe['name']
-          ? remainingAfterRemovingOldOutput + actualOutput
-          : remainingAfterRemovingOldOutput;
-      if (resultingOldProductStock < -0.000001) {
-        msg('لا يمكن تقليل أو تغيير هذه الدفعة لأن جزءاً من ناتجها استُهلك في عمليات لاحقة. المتبقي الحالي لا يسمح بهذا التعديل.');
-        return;
-      }
-    }
-
-    final updatedProduction = <String, dynamic>{
-      'name': recipe['name'],
-      'quantity': actualOutput,
-      'unit': isRawCakeRecipe ? 'سم²' : outputBaseUnit,
-      if (!isRawCakeRecipe) 'outputQuantity': enteredOutput,
-      if (!isRawCakeRecipe) 'outputUnit': selectedOutputUnit,
-      if (!isRawCakeRecipe) 'outputUnitFactor': selectedOutputFactor,
-      if (isRawCakeRecipe) 'trayCount': enteredOutput,
-      'totalCost': totalCost,
-      'unitCost': totalCost / actualOutput,
-      'consumed': consumed,
-      'note': selected['note'] ?? '',
-      'date': selected['date'],
-    };
-    if (existing == null) {
-      await addRecord('productions', updatedProduction);
-      msg('تم التصنيع بنجاح');
-    } else {
-      setState(() {
-        existing
-          ..clear()
-          ..addAll(updatedProduction);
-      });
-      await saveData();
-      msg('تم تعديل سجل التصنيع وتحديث المخزون والتكلفة');
-    }
-  }
+  // إدارة الصنف هنا عامة ولا تتضمن وصفات أو عمليات إنتاج.
 
   // ---------------- المصاريف ----------------
 
   // ---------------- سندات الصرف من المستودع ----------------
 
   Future<void> addStockIssue() async {
+    if (!hasPagePermission(17)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final candidates = stockItems.where((item) =>
         stock(item['name'].toString(), normalizeType(item['type'])) > 0.000001).toList();
     if (candidates.isEmpty) {
@@ -2984,13 +2627,13 @@ class _HomePageState extends State<HomePage> {
       fields: [
         FormInput('reason', 'نوع الحركة', options: ['صرف تشغيلي', 'هدر/تالف'], initial: 'صرف تشغيلي'),
         FormInput('quantity', 'الكمية المصروفة', numeric: true),
-        FormInput('unit', 'وحدة الصرف', options: availableUnits.map((u) => u['name'].toString()).toList(), initial: item['unit']?.toString() ?? 'كغ'),
+        FormInput('unit', 'وحدة الصرف', options: availableUnits.map((u) => u['name'].toString()).toList(), initial: item['unit']?.toString() ?? defaultUnit),
         FormInput('note', 'بيان الصرف أو سبب الهدر', required: false),
         FormInput('date', 'تاريخ الصرف', initial: today(), isDate: true),
       ],
     );
     if (selected == null) return;
-    final unit = selected['unit']?.toString() ?? item['unit']?.toString() ?? 'كغ';
+    final unit = selected['unit']?.toString() ?? item['unit']?.toString() ?? defaultUnit;
     final quantity = n(selected['quantity']);
     final conversion = unitFactor(definition, unit);
     final baseQuantity = quantity / (conversion > 0 ? conversion : 1);
@@ -3033,12 +2676,17 @@ class _HomePageState extends State<HomePage> {
         'date': selected['date'] ?? today(),
         'isStockIssue': true,
       });
+      _appendAudit('إضافة', 'stockIssues', recordId: issueId, details: {'name': name, 'quantity': quantity, 'totalCost': totalCost});
     });
+    await _queueSyncOperation(action: 'upsert', section: 'stockIssues', recordId: issueId, payload: issue);
+    final linkedIssueExpense = data['expenses']!.last;
+    await _queueSyncOperation(action: 'upsert', section: 'expenses', recordId: issueId, payload: Map<String, dynamic>.from(linkedIssueExpense));
     await saveData();
     msg('تم تسجيل صرف $quantity $unit من $name بقيمة ${money(totalCost)}');
   }
 
   Future<void> deleteStockIssue(Map<String, dynamic> issue) async {
+    if (!hasPagePermission(17)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -3052,10 +2700,17 @@ class _HomePageState extends State<HomePage> {
     );
     if (ok != true) return;
     final id = issue['issueId']?.toString();
+    final removedIssue = Map<String, dynamic>.from(issue);
+    final removedExpenses = data['expenses']!.where((e) => e['isStockIssue'] == true && e['expenseId']?.toString() == id).map((e) => Map<String, dynamic>.from(e)).toList();
     setState(() {
       data['stockIssues']!.remove(issue);
       data['expenses']!.removeWhere((e) => e['isStockIssue'] == true && e['expenseId']?.toString() == id);
+      _appendAudit('حذف', 'stockIssues', recordId: id, details: {'deletedRecord': removedIssue});
     });
+    await _queueSyncOperation(action: 'delete', section: 'stockIssues', recordId: id ?? 'stock-issue', payload: {'deletedRecord': removedIssue});
+    for (final row in removedExpenses) {
+      await _queueSyncOperation(action: 'delete', section: 'expenses', recordId: row['expenseId']?.toString() ?? id ?? 'stock-expense', payload: {'deletedRecord': row});
+    }
     await saveData();
     msg('تم حذف سند الصرف وإعادة الكمية إلى المخزون');
   }
@@ -3094,13 +2749,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> addExpense() async {
-    const operatingExpenseCategories = <String>[
-      'أجور ورواتب العمال',
-      'إيجار المحل',
-      'الكهرباء',
-      'التغليف',
-      'مصاريف تشغيل أخرى',
-    ];
+    if (!hasPagePermission(7)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final supplierNames = (data['suppliers'] ?? <Map<String, dynamic>>[])
         .map((e) => e['name']?.toString() ?? '')
         .where((name) => name.trim().isNotEmpty)
@@ -3109,7 +2758,7 @@ class _HomePageState extends State<HomePage> {
     final v = await form(
       title: 'إضافة مصروف',
       fields: [
-        FormInput('name', 'تصنيف المصروف', options: operatingExpenseCategories, initial: 'مصاريف تشغيل أخرى'),
+        FormInput('name', 'تصنيف المصروف'),
         FormInput('amount', 'المبلغ', numeric: true),
         FormInput('payment', 'طريقة الدفع',
             options: const ['نقدي', 'آجل'], initial: 'نقدي'),
@@ -3161,17 +2810,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> editExpense(Map<String, dynamic> expense) async {
-    final expenseCategories = <String>[
-      'أجور ورواتب العمال',
-      'إيجار المحل',
-      'الكهرباء',
-      'التغليف',
-      'مصاريف تشغيل أخرى',
-    ];
+    if (!hasPagePermission(7)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final oldCategory = expense['name']?.toString() ?? '';
-    if (oldCategory.isNotEmpty && !expenseCategories.contains(oldCategory)) {
-      expenseCategories.insert(0, oldCategory);
-    }
     final suppliers = (data['suppliers'] ?? <Map<String, dynamic>>[])
         .map((e) => e['name']?.toString() ?? '')
         .where((e) => e.trim().isNotEmpty).toSet().toList();
@@ -3189,7 +2829,7 @@ class _HomePageState extends State<HomePage> {
     final v = await form(
       title: 'تعديل المصروف',
       fields: [
-        FormInput('name', 'تصنيف المصروف', options: expenseCategories, initial: oldCategory.isEmpty ? 'مصاريف تشغيل أخرى' : oldCategory),
+        FormInput('name', 'تصنيف المصروف', initial: oldCategory),
         FormInput('amount', 'المبلغ', numeric: true, initial: n(expense['amount']).toString()),
         FormInput('payment', 'طريقة الدفع', options: const ['نقدي', 'آجل'], initial: expense['payment']?.toString() ?? 'نقدي'),
         FormInput('supplier', 'الجهة المستحقة (المورد)', options: suppliers, initial: expense['supplier']?.toString() ?? '', required: false, visibleWhenKey: 'payment', visibleWhenValue: 'آجل', onAdd: () => createPartyInline('suppliers', 'إضافة مورد جديد')),
@@ -3214,6 +2854,10 @@ class _HomePageState extends State<HomePage> {
       final oldCashExpense = expense['payment'] == 'آجل' ? 0.0 : n(expense['amount']);
       if (!ensureCashAvailable(amount, available: cashBalance + oldCashExpense)) return;
     }
+    final expenseBefore = Map<String, dynamic>.from(expense);
+    final linkedDebtBefore = debtToUpdate == null ? null : Map<String, dynamic>.from(debtToUpdate);
+    Map<String, dynamic>? linkedDebtAfter;
+    Map<String, dynamic>? deletedLinkedDebt;
     setState(() {
       expense['name'] = v['name'];
       expense['amount'] = amount;
@@ -3229,17 +2873,45 @@ class _HomePageState extends State<HomePage> {
           debtToUpdate['note'] = 'مصروف آجل: ${v['name']}';
           debtToUpdate['date'] = v['date'];
         } else {
-          data['debts']!.add({
+          final newLinkedDebt = <String, dynamic>{
             'direction': 'out', 'party': supplier, 'amount': amount,
             'remaining': amount, 'expenseId': oldId.isNotEmpty ? oldId : newInvoiceId('EXP'),
             'note': 'مصروف آجل: ${v['name']}', 'date': v['date'],
-          });
-          expense['expenseId'] ??= data['debts']!.last['expenseId'];
+            'createdBy': _auditActor(), 'createdByRole': authenticatedRole.value,
+          };
+          data['debts']!.add(newLinkedDebt);
+          expense['expenseId'] ??= newLinkedDebt['expenseId'];
+          linkedDebtAfter = Map<String, dynamic>.from(newLinkedDebt);
+          _appendAudit('إنشاء دين مرتبط بمصروف', 'debts', recordId: newLinkedDebt['expenseId']?.toString(),
+              details: {'after': linkedDebtAfter, 'expenseId': expense['expenseId']});
+        }
+        if (debtToUpdate != null) {
+          linkedDebtAfter = Map<String, dynamic>.from(debtToUpdate);
+          _appendAudit('تعديل دين مرتبط بمصروف', 'debts', recordId: debtToUpdate['id']?.toString() ?? debtToUpdate['expenseId']?.toString(),
+              details: {'before': linkedDebtBefore, 'after': linkedDebtAfter});
         }
       } else if (debtToUpdate != null) {
+        deletedLinkedDebt = Map<String, dynamic>.from(debtToUpdate);
         data['debts']!.remove(debtToUpdate);
+        _appendAudit('حذف دين مرتبط بمصروف', 'debts', recordId: debtToUpdate['id']?.toString() ?? debtToUpdate['expenseId']?.toString(),
+            details: {'deletedRecord': deletedLinkedDebt, 'before': linkedDebtBefore});
       }
+      _appendAudit('تعديل', 'expenses', recordId: expense['expenseId']?.toString(), details: {'before': expenseBefore, 'after': Map<String, dynamic>.from(expense)});
     });
+    await _queueSyncOperation(action: 'upsert', section: 'expenses', recordId: expense['expenseId']?.toString() ?? "expense-${expense['date']}-${expense['amount']}", payload: Map<String, dynamic>.from(expense));
+    if (deferred) {
+      Map<String, dynamic>? currentLinkedDebt = debtToUpdate;
+      if (currentLinkedDebt == null) {
+        for (final candidate in data['debts']!) {
+          if (candidate['expenseId']?.toString() == expense['expenseId']?.toString()) { currentLinkedDebt = candidate; break; }
+        }
+      }
+      if (currentLinkedDebt != null) {
+        await _queueSyncOperation(action: 'upsert', section: 'debts', recordId: currentLinkedDebt['id']?.toString() ?? currentLinkedDebt['expenseId']?.toString() ?? oldId, payload: Map<String, dynamic>.from(currentLinkedDebt));
+      }
+    } else if (debtToUpdate != null) {
+      await _queueSyncOperation(action: 'delete', section: 'debts', recordId: debtToUpdate['id']?.toString() ?? oldId, payload: {'deletedRecord': Map<String, dynamic>.from(debtToUpdate)});
+    }
     await saveData();
     msg('تم تعديل المصروف وتحديث الحسابات المرتبطة');
   }
@@ -3267,6 +2939,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> addParty(String key, String title) async {
+    final requiredPage = key == 'customers' ? 12 : 13;
+    if (!hasPagePermission(requiredPage)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final v = await form(
       title: title,
       fields: [
@@ -3287,6 +2961,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> editParty(String key, Map<String, dynamic> row) async {
+    final requiredPage = key == 'customers' ? 12 : 13;
+    if (!hasPagePermission(requiredPage)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final v = await form(
       title: 'تعديل البيانات',
       fields: [
@@ -3302,6 +2978,8 @@ class _HomePageState extends State<HomePage> {
     if (data[key]!.any((e) => !identical(e, row) && e['name'] == newName)) {
       msg('الاسم موجود مسبقاً'); return;
     }
+    final partyBefore = Map<String, dynamic>.from(row);
+    var changedRelatedRecords = 0;
     setState(() {
       row['name'] = newName;
       row['phone'] = v['phone'];
@@ -3311,15 +2989,35 @@ class _HomePageState extends State<HomePage> {
           : <String>['purchases', 'debts', 'debtPayments'];
       for (final relatedKey in relatedKeys) {
         for (final record in data[relatedKey]!) {
-          if (record['party'] == oldName) record['party'] = newName;
+          if (record['party'] == oldName) {
+            record['party'] = newName;
+            changedRelatedRecords++;
+          }
         }
       }
+      _appendAudit('تعديل', key, recordId: row['id']?.toString(), details: {
+        'before': partyBefore, 'after': Map<String, dynamic>.from(row),
+        'oldName': oldName, 'newName': newName,
+        'changedRelatedRecords': changedRelatedRecords,
+      });
     });
+    await _queueSyncOperation(action: 'upsert', section: key, recordId: row['id']?.toString() ?? '$key:$newName', payload: Map<String, dynamic>.from(row));
+    final relatedKeys = key == 'customers' ? <String>['sales', 'debts', 'debtPayments'] : <String>['purchases', 'debts', 'debtPayments'];
+    for (final relatedKey in relatedKeys) {
+      for (final relatedRecord in data[relatedKey]!) {
+        if (relatedRecord['party'] == newName) {
+          final relatedId = relatedRecord['id']?.toString() ?? relatedRecord['invoiceId']?.toString() ?? relatedRecord['expenseId']?.toString() ?? '$relatedKey:$newName:${relatedRecord['date']}';
+          await _queueSyncOperation(action: 'upsert', section: relatedKey, recordId: relatedId, payload: Map<String, dynamic>.from(relatedRecord));
+        }
+      }
+    }
     await saveData();
     msg('تم تعديل بيانات $oldName');
   }
 
   Future<void> removeParty(String key, Map<String, dynamic> row) async {
+    final requiredPage = key == 'customers' ? 12 : 13;
+    if (!hasPagePermission(requiredPage)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final name = row['name']?.toString() ?? '';
     final isCustomer = key == 'customers';
     final linkedInvoices = (data[isCustomer ? 'sales' : 'purchases'] ?? [])
@@ -3342,7 +3040,12 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     if (confirmed != true) return;
-    setState(() => data[key]!.remove(row));
+    final deletedParty = Map<String, dynamic>.from(row);
+    setState(() {
+      data[key]!.remove(row);
+      _appendAudit('حذف', key, recordId: row['id']?.toString() ?? '$key:$name', details: {'name': name, 'deletedRecord': deletedParty});
+    });
+    await _queueSyncOperation(action: 'delete', section: key, recordId: row['id']?.toString() ?? '$key:$name', payload: {'deletedRecord': Map<String, dynamic>.from(row)});
     await saveData();
     msg('تم حذف السجل');
   }
@@ -3358,6 +3061,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> addDebtPayment() async {
+    if (!hasPagePermission(8)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final first = await form(
       title: 'تسديد دين',
       fields: [
@@ -3398,24 +3102,52 @@ class _HomePageState extends State<HomePage> {
     if (amount <= 0) { msg('أدخل مبلغاً صحيحاً'); return; }
     final direction = isCustomer ? 'in' : 'out';
     final party = partyForm['party']!;
-    if (direction == 'out' && !ensureCashAvailable(amount)) return;
-    double remaining = amount;
-    for (final debt in data['debts']!) {
-      if (debt['party'] == party && debt['direction'] == direction && remaining > 0) {
-        final old = n(debt['remaining']);
-        if (old <= 0) continue;
-        final paid = old < remaining ? old : remaining;
-        debt['remaining'] = old - paid;
-        remaining -= paid;
-      }
+    final partyDebts = data['debts']!
+        .where((debt) => debt['party'] == party && debt['direction'] == direction && n(debt['remaining']) > 0.000001)
+        .toList()
+      ..sort((a, b) => (rowDate(a) ?? DateTime(2100)).compareTo(rowDate(b) ?? DateTime(2100)));
+    final outstanding = partyDebts.fold<double>(0, (sum, debt) => sum + n(debt['remaining']));
+    if (outstanding <= 0.000001) { msg('لا يوجد رصيد مستحق لهذا الطرف'); return; }
+    if (amount > outstanding + 0.000001) {
+      msg('مبلغ التسديد أكبر من إجمالي الدين المتبقي: ${money(outstanding)}');
+      return;
     }
-    await addRecord('debtPayments', {
-      'direction': direction, 'party': party, 'amount': amount, 'date': details['date'],
+    if (direction == 'out' && !ensureCashAvailable(amount)) return;
+    final before = partyDebts.map((debt) => Map<String, dynamic>.from(debt)).toList();
+    var remaining = amount;
+    for (final debt in partyDebts) {
+      if (remaining <= 0.000001) break;
+      final old = n(debt['remaining']);
+      final paid = old < remaining ? old : remaining;
+      debt['remaining'] = old - paid;
+      remaining -= paid;
+    }
+    final paymentId = 'payment-${DateTime.now().microsecondsSinceEpoch}';
+    final payment = <String, dynamic>{
+      'id': paymentId, 'direction': direction, 'party': party,
+      'amount': amount, 'date': details['date'],
+      'createdBy': _auditActor(),
+      'createdByRole': authenticatedRole.value,
+    };
+    final after = partyDebts.map((debt) => Map<String, dynamic>.from(debt)).toList();
+    setState(() {
+      data['debtPayments']!.add(payment);
+      _appendAudit('تسديد دين', 'debtPayments', recordId: paymentId,
+          details: {'party': party, 'direction': direction, 'amount': amount,
+            'affectedDebts': before.length, 'debtsBefore': before, 'debtsAfter': after});
     });
+    await _queueSyncOperation(action: 'upsert', section: 'debtPayments', recordId: paymentId, payload: payment);
+    for (final debt in partyDebts) {
+      await _queueSyncOperation(action: 'upsert', section: 'debts',
+          recordId: debt['id']?.toString() ?? 'debt:${debt['direction']}:${debt['party']}:${debt['date']}',
+          payload: Map<String, dynamic>.from(debt));
+    }
+    await saveData();
     msg('تم تسجيل التسديد');
   }
 
   Future<void> addDebtPaymentForParty(String direction, String party) async {
+    if (!hasPagePermission(8)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final outstanding = partyBalance(party, direction);
     if (outstanding <= 0.000001) {
       msg('لا يوجد رصيد مستحق لهذا الطرف');
@@ -3442,6 +3174,14 @@ class _HomePageState extends State<HomePage> {
         .where((d) => d['party'] == party && d['direction'] == direction && n(d['remaining']) > 0.000001)
         .toList()
       ..sort((a, b) => (rowDate(a) ?? DateTime(2100)).compareTo(rowDate(b) ?? DateTime(2100)));
+    final debtBeforePayment = debts.map((d) => Map<String, dynamic>.from(d)).toList();
+    final paymentId = 'payment-${DateTime.now().microsecondsSinceEpoch}';
+    final paymentRecord = <String, dynamic>{
+      'id': paymentId, 'direction': direction, 'party': party,
+      'amount': amount, 'date': details['date'],
+      'createdBy': _auditActor(),
+      'createdByRole': authenticatedRole.value,
+    };
     setState(() {
       for (final debt in debts) {
         if (remainingToApply <= 0.000001) break;
@@ -3450,13 +3190,20 @@ class _HomePageState extends State<HomePage> {
         debt['remaining'] = balance - applied;
         remainingToApply -= applied;
       }
-      data['debtPayments']!.add({
-        'direction': direction,
+      data['debtPayments']!.add(paymentRecord);
+      _appendAudit('تسديد دين', 'debtPayments', recordId: paymentId, details: {
         'party': party,
+        'direction': direction,
         'amount': amount,
-        'date': details['date'],
+        'affectedDebts': debtBeforePayment.length,
+        'debtsBefore': debtBeforePayment,
+        'debtsAfter': debts.map((debt) => Map<String, dynamic>.from(debt)).toList(),
       });
     });
+    await _queueSyncOperation(action: 'upsert', section: 'debtPayments', recordId: paymentId, payload: paymentRecord);
+    for (final debt in debts) {
+      await _queueSyncOperation(action: 'upsert', section: 'debts', recordId: debt['id']?.toString() ?? 'debt:${debt['direction']}:${debt['party']}:${debt['date']}', payload: Map<String, dynamic>.from(debt));
+    }
     await saveData();
     msg('تم تسجيل الدفعة وتحديث رصيد $party');
   }
@@ -3729,13 +3476,48 @@ class _HomePageState extends State<HomePage> {
 
   // ---------------- الأصناف ----------------
 
+  Future<bool> _trialAllows(String operation) async {
+    if (permanentLicenseActive.value) return true;
+    final prefs = await SharedPreferences.getInstance();
+    final rawStart = prefs.getString(_trialStartedAtKey);
+    final startedAt = rawStart == null ? null : DateTime.tryParse(rawStart)?.toUtc();
+    if (startedAt == null) {
+      msg('تعذر التحقق من تاريخ بدء التجربة. يرجى التواصل مع مسؤول التطبيق.');
+      return false;
+    }
+    final elapsed = DateTime.now().toUtc().difference(startedAt);
+    if (elapsed >= _trialDuration) {
+      msg('انتهت فترة التجربة المجانية. يلزم تفعيل التطبيق لمتابعة إضافة $operation.');
+      return false;
+    }
+    if (operation == 'الأصناف' && data['items']!.length >= _trialItemLimit) {
+      msg('وصلت إلى الحد التجريبي: $_trialItemLimit أصناف. فعّل التطبيق لإضافة المزيد.');
+      return false;
+    }
+    if (operation == 'المبيعات') {
+      final invoiceIds = <String>{};
+      for (final row in data['sales']!) {
+        if (row['isCancelled'] == true || row['status']?.toString() == 'cancelled' || row['status']?.toString() == 'ملغاة') continue;
+        final id = (row['invoiceId'] ?? row['invoiceNumber'] ?? row['createdAt'] ?? '').toString();
+        if (id.isNotEmpty) invoiceIds.add(id);
+      }
+      if (invoiceIds.length >= _trialSaleLimit) {
+        msg('وصلت إلى الحد التجريبي: $_trialSaleLimit فواتير مبيعات. فعّل التطبيق لإضافة المزيد.');
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> addItem() async {
+    if (!hasPagePermission(14)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
+    if (!await _trialAllows('الأصناف')) return;
     final v = await form(
       title: 'إضافة صنف',
       fields: [
         FormInput('name', 'اسم الصنف'),
         FormInput('type', 'التصنيف',
-            options: types, initial: 'خام'),
+            options: types, initial: 'عام'),
         FormInput('unit', 'الوحدة الأساسية',
             options: units, initial: defaultUnit),
         FormInput('extraUnits', 'الوحدات الفرعية: عددها في الوحدة الأساسية (مثال: غرام=1000 إذا الأساسي كغ)', required: false),
@@ -3775,6 +3557,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> editItem(Map<String, dynamic> item) async {
+    if (!hasPagePermission(14)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final oldName = item['name']?.toString() ?? '';
     final oldType = normalizeType(item['type']);
     final itemTypes = [...types];
@@ -3805,16 +3588,8 @@ class _HomePageState extends State<HomePage> {
     if (v['unit'] != oldUnit) {
       var hasUnitHistory = <String>['purchases', 'sales', 'stockIssues'].any((key) =>
           data[key]!.any((row) => row['name'] == oldName && normalizeType(row['type']) == oldType));
-      for (final production in data['productions']!) {
-        final consumed = production['consumed'];
-        if (consumed is List && consumed.whereType<Map>().any((row) => row['name'] == oldName && normalizeType(row['type']) == oldType)) {
-          hasUnitHistory = true;
-        }
-      }
-      final hasRecipeHistory = data['recipes']!.any((recipe) => recipe['ingredients'] is List &&
-          (recipe['ingredients'] as List).whereType<Map>().any((row) => row['name'] == oldName && normalizeType(row['type']) == oldType));
-      if (hasUnitHistory || hasRecipeHistory) {
-        msg('لا يمكن تغيير الوحدة الأساسية بعد وجود حركات أو وصفات مرتبطة بالصنف؛ يمكنك تعديل الوحدات الفرعية ومعاملاتها مع بقاء الوحدة الأساسية ثابتة.');
+      if (hasUnitHistory) {
+        msg('لا يمكن تغيير الوحدة الأساسية بعد وجود حركات مرتبطة بالصنف؛ يمكنك تعديل الوحدات الفرعية ومعاملاتها مع بقاء الوحدة الأساسية ثابتة.');
         return;
       }
     }
@@ -3822,15 +3597,6 @@ class _HomePageState extends State<HomePage> {
       var hasHistory = false;
       for (final key in ['purchases', 'sales', 'stockIssues']) {
         if (data[key]!.any((row) => row['name'] == oldName && normalizeType(row['type']) == oldType)) hasHistory = true;
-      }
-      for (final production in data['productions']!) {
-        if (oldType == 'مصنّع' && production['name'] == oldName) hasHistory = true;
-        final consumed = production['consumed'];
-        if (consumed is List && consumed.whereType<Map>().any((row) => row['name'] == oldName && normalizeType(row['type']) == oldType)) hasHistory = true;
-      }
-      for (final recipe in data['recipes']!) {
-        final ingredients = recipe['ingredients'];
-        if (ingredients is List && ingredients.whereType<Map>().any((row) => row['name'] == oldName && normalizeType(row['type']) == oldType)) hasHistory = true;
       }
       if (hasHistory) {
         msg('لا يمكن تغيير تصنيف صنف مرتبط بحركات سابقة؛ يمكنك تعديل الاسم والأسعار والوحدات مع الحفاظ على سجلاته.');
@@ -3851,6 +3617,8 @@ class _HomePageState extends State<HomePage> {
         parsedUnits.add({'name': pair[0].trim(), 'factor': n(pair[1])});
       }
     }
+    final itemBefore = Map<String, dynamic>.from(item);
+    final renamedRows = <String, List<Map<String, dynamic>>>{'purchases': [], 'sales': [], 'stockIssues': [], 'expenses': []};
     setState(() {
       item['name'] = newName;
       item['type'] = newType;
@@ -3865,31 +3633,51 @@ class _HomePageState extends State<HomePage> {
             if (row['name'] == oldName && normalizeType(row['type']) == oldType) {
               row['name'] = newName;
               row['type'] = newType;
+              renamedRows[key]!.add(Map<String, dynamic>.from(row));
             }
           }
         }
-        for (final production in data['productions']!) {
-          if (oldType == 'مصنّع' && production['name'] == oldName) production['name'] = newName;
-          final consumed = production['consumed'];
-          if (consumed is List) for (final ingredient in consumed.whereType<Map>()) {
-            if (ingredient['name'] == oldName && normalizeType(ingredient['type']) == oldType) {
-              ingredient['name'] = newName;
-              ingredient['type'] = newType;
+        for (final issue in renamedRows['stockIssues']!) {
+          final issueId = issue['issueId']?.toString();
+          for (final expense in data['expenses']!) {
+            if (expense['isStockIssue'] == true && expense['expenseId']?.toString() == issueId) {
+              final oldExpenseName = expense['name']?.toString() ?? '';
+              final separator = oldExpenseName.indexOf(' - ');
+              final prefix = separator >= 0 ? oldExpenseName.substring(0, separator) : 'استهلاك مخزني';
+              expense['name'] = '$prefix - $newName';
+              renamedRows['expenses']!.add(Map<String, dynamic>.from(expense));
             }
           }
-        }
-        for (final recipe in data['recipes']!) {
-          final ingredients = recipe['ingredients'];
-          if (ingredients is List) for (final ingredient in ingredients.whereType<Map>()) {
-            if (ingredient['name'] == oldName && normalizeType(ingredient['type']) == oldType) {
-              ingredient['name'] = newName;
-              ingredient['type'] = newType;
-            }
-          }
-          if (recipe['name'] == oldName && oldType == 'مصنّع') recipe['name'] = newName;
         }
       }
+      _appendAudit('تعديل', 'items', recordId: item['id']?.toString(), details: {
+        'before': itemBefore, 'after': Map<String, dynamic>.from(item),
+        'renamedPurchases': renamedRows['purchases']!.length,
+        'renamedSales': renamedRows['sales']!.length,
+        'renamedStockIssues': renamedRows['stockIssues']!.length,
+        'renamedLinkedExpenses': renamedRows['expenses']!.length,
+      });
     });
+    await _queueSyncOperation(action: 'upsert', section: 'items', recordId: item['id']?.toString() ?? 'item:$newType:$newName', payload: Map<String, dynamic>.from(item));
+    for (final key in ['purchases', 'sales']) {
+      final invoiceIds = renamedRows[key]!.map((row) => row['invoiceId']?.toString() ?? '').where((id) => id.isNotEmpty).toSet();
+      for (final invoiceId in invoiceIds) {
+        final group = invoiceGroups(key).where((entry) => entry['invoiceId']?.toString() == invoiceId).toList();
+        if (group.isNotEmpty) {
+          final invoice = group.first;
+          await _queueSyncOperation(action: 'upsert', section: key, recordId: invoiceId, payload: {
+            'invoiceId': invoiceId, 'invoiceNumber': invoice['invoiceNumber'],
+            'rows': invoice['rows'], 'date': invoice['date'], 'party': invoice['party'],
+          });
+        }
+      }
+    }
+    for (final section in ['stockIssues', 'expenses']) {
+      for (final row in renamedRows[section]!) {
+        final id = row['issueId']?.toString() ?? row['expenseId']?.toString() ?? row['id']?.toString() ?? '${row['date']}:${row['name']}';
+        await _queueSyncOperation(action: 'upsert', section: section, recordId: id, payload: row);
+      }
+    }
     await saveData();
     msg('تم تعديل الصنف وتحديث ارتباطاته');
   }
@@ -3976,6 +3764,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> setCashPassword() async {
+    if (authenticatedRole.value != 'manager') { msg('تغيير كلمة مرور الصندوق متاح للمدير فقط'); return; }
+    if (authenticatedRole.value != 'manager') {
+      msg('تغيير كلمة مرور الصندوق متاح للمدير فقط');
+      return;
+    }
     final oldPassword = settings['cashPassword']?.toString() ?? '';
     if (oldPassword.isNotEmpty) {
       final current = await _promptCashPassword('أدخل كلمة المرور الحالية');
@@ -4010,6 +3803,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> addCashMovement() async {
+    if (!hasPagePermission(9)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     if (!await _authorizeCashAction()) return;
     final v = await form(
       title: 'حركة الصندوق',
@@ -4040,6 +3834,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> editCashMovement(Map<String, dynamic> movement) async {
+    if (!hasPagePermission(9)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     if (!await _authorizeCashAction()) return;
     final oldType = movement['type']?.toString() ?? 'إيداع';
     final oldAmount = n(movement['amount']);
@@ -4065,12 +3860,17 @@ class _HomePageState extends State<HomePage> {
       movement['amount'] = amount;
       movement['note'] = v['note'] ?? '';
       movement['date'] = v['date'];
+      _appendAudit('تعديل', 'cashMovements', recordId: movement['id']?.toString(), details: {'amountBefore': oldAmount, 'amountAfter': amount, 'typeBefore': oldType, 'typeAfter': v['type']});
     });
+    await _queueSyncOperation(action: 'upsert', section: 'cashMovements',
+      recordId: movement['id']?.toString() ?? 'cash-${DateTime.now().microsecondsSinceEpoch}',
+      payload: Map<String, dynamic>.from(movement));
     await saveData();
     msg('تم تعديل حركة الصندوق وتحديث الرصيد');
   }
 
   Future<void> deleteCashMovement(Map<String, dynamic> movement) async {
+    if (!hasPagePermission(9)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     if (!await _authorizeCashAction()) return;
     final amount = n(movement['amount']);
     final type = movement['type']?.toString() ?? '';
@@ -4092,7 +3892,13 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     if (confirmed != true) return;
-    setState(() => data['cashMovements']!.remove(movement));
+    setState(() {
+      data['cashMovements']!.remove(movement);
+      _appendAudit('حذف', 'cashMovements', recordId: movement['id']?.toString(), details: {'amount': amount, 'type': movement['type']});
+    });
+    await _queueSyncOperation(action: 'delete', section: 'cashMovements',
+      recordId: movement['id']?.toString() ?? 'cash-${DateTime.now().microsecondsSinceEpoch}',
+      payload: {'deletedRecord': Map<String, dynamic>.from(movement)});
     await saveData();
     msg('تم حذف حركة الصندوق وتحديث الرصيد');
   }
@@ -4100,19 +3906,44 @@ class _HomePageState extends State<HomePage> {
   // ---------------- النسخ الاحتياطي والاستعادة ----------------
 
   Future<void> backupData() async {
+    if (authenticatedRole.value != 'manager') {
+      msg('إنشاء النسخ الاحتياطية متاح للمدير فقط');
+      return;
+    }
     try {
-      final backup = {
-        'app': 'ammar_sweets_accounting',
-        'version': 5,
-        'createdAt': DateTime.now().toIso8601String(),
-        'data': data,
-        'settings': settings,
-      };
+      final prefs = await SharedPreferences.getInstance();
+      final accounts = (prefs.getStringList(_accountsStorageKey) ?? [])
+          .map((raw) {
+            try {
+              return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+            } catch (_) {
+              return <String, dynamic>{};
+            }
+          })
+          .where((account) => account.isNotEmpty)
+          .toList();
 
+      // تتضمن النسخة جميع مجموعات البيانات المعروفة والإعدادات وحسابات
+      // المستخدمين (تجزئات كلمات المرور فقط، وليس كلمات المرور الأصلية).
+      // لا تُصدّر رخصة الجهاز أو تاريخ التجربة لأنهما مرتبطان بالجهاز.
+      final payload = <String, dynamic>{
+        'app': 'business_accounting_system',
+        'formatVersion': 6,
+        'createdAt': DateTime.now().toUtc().toIso8601String(),
+        'data': {
+          for (final key in data.keys)
+            key: data[key]!.map((row) => Map<String, dynamic>.from(row)).toList(),
+        },
+        'settings': Map<String, dynamic>.from(settings),
+        'accounts': accounts,
+      };
+      final canonicalPayload = jsonEncode(payload);
+      final backup = <String, dynamic>{
+        ...payload,
+        'integritySha256': sha256.convert(utf8.encode(canonicalPayload)).toString(),
+      };
       final bytes = Uint8List.fromList(
-        utf8.encode(
-          const JsonEncoder.withIndent('  ').convert(backup),
-        ),
+        utf8.encode(const JsonEncoder.withIndent('  ').convert(backup)),
       );
 
       final directory = await FilePicker.platform.getDirectoryPath(
@@ -4120,87 +3951,178 @@ class _HomePageState extends State<HomePage> {
       );
       if (directory == null || directory.trim().isEmpty) return;
 
-      const baseName = 'ammar_sweets_backup';
+      const baseName = 'business_accounting_backup';
       var fileName = '$baseName.json';
       var file = File('$directory/$fileName');
       var suffix = 1;
       while (await file.exists()) {
-        fileName = '${baseName}$suffix.json';
+        fileName = '${baseName}_$suffix.json';
         file = File('$directory/$fileName');
         suffix++;
       }
       await file.writeAsBytes(bytes, flush: true);
-      msg('تم حفظ النسخة الاحتياطية باسم $fileName');
+      msg('تم حفظ النسخة الشاملة باسم $fileName');
     } catch (e) {
       msg('تعذر إنشاء النسخة الاحتياطية: $e');
     }
   }
 
   Future<void> restoreData() async {
+    if (authenticatedRole.value != 'manager') {
+      msg('استعادة النسخ الاحتياطية متاحة للمدير فقط');
+      return;
+    }
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['json'],
         withData: true,
       );
-
       if (result == null || result.files.single.bytes == null) return;
 
-      final decoded = jsonDecode(
-        utf8.decode(result.files.single.bytes!),
-      );
-
+      final decoded = jsonDecode(utf8.decode(result.files.single.bytes!));
       if (decoded is! Map ||
-          decoded['app'] != 'ammar_sweets_accounting' ||
+          decoded['app'] != 'business_accounting_system' ||
           decoded['data'] is! Map) {
-        msg('الملف ليس نسخة احتياطية صالحة');
+        msg('الملف ليس نسخة احتياطية صالحة لهذا التطبيق');
         return;
+      }
+
+      final version = decoded['formatVersion'] is int
+          ? decoded['formatVersion'] as int
+          : (decoded['version'] is int ? decoded['version'] as int : 0);
+      if (version < 5 || version > 6) {
+        msg('إصدار ملف النسخة الاحتياطية غير مدعوم');
+        return;
+      }
+
+      // تحقق من سلامة الملف قبل إظهار تأكيد الاستبدال أو لمس البيانات الحالية.
+      if (version >= 6) {
+        final suppliedDigest = decoded['integritySha256']?.toString() ?? '';
+        final payload = Map<String, dynamic>.from(decoded)..remove('integritySha256');
+        final actualDigest = sha256.convert(utf8.encode(jsonEncode(payload))).toString();
+        if (suppliedDigest.isEmpty || suppliedDigest != actualDigest) {
+          msg('فشل التحقق من سلامة النسخة الاحتياطية؛ لم تتغير بياناتك');
+          return;
+        }
+      }
+
+      final restored = Map<String, dynamic>.from(decoded['data'] as Map);
+      if (restored.containsKey('recipes') || restored.containsKey('productions')) {
+        msg('هذه النسخة الاحتياطية تحتوي أقساماً من التطبيق السابق ولا يمكن استيرادها إلى النظام العام الفارغ.');
+        return;
+      }
+      final validatedData = <String, List<Map<String, dynamic>>>{};
+      for (final key in data.keys) {
+        final value = restored[key];
+        if (value == null) {
+          // النسخ الأقدم قد لا تحتوي مجموعات أضيفت لاحقاً؛ لا نمسح بيانات
+          // هذه المجموعات الموجودة على الجهاز لمجرد غيابها عن ملف قديم.
+          validatedData[key] = data[key]!
+              .map((row) => Map<String, dynamic>.from(row))
+              .toList();
+        } else if (value is List && value.every((row) => row is Map)) {
+          validatedData[key] = value
+              .map((row) => Map<String, dynamic>.from(row as Map))
+              .toList();
+        } else {
+          msg('النسخة الاحتياطية تحتوي بيانات غير صالحة في القسم: $key');
+          return;
+        }
+      }
+
+      // تُستعاد الأقسام المحاسبية المعروفة فقط، وتُوحّد التصنيفات القديمة إلى تصنيفات عامة.
+      for (final section in ['items', 'purchases', 'sales', 'stockIssues', 'stockAdjustments']) {
+        for (final row in validatedData[section]!) {
+          if (row.containsKey('type')) row['type'] = normalizeType(row['type']);
+        }
+      }
+
+      final restoredSettings = decoded['settings'];
+      if (restoredSettings != null && restoredSettings is! Map) {
+        msg('إعدادات النسخة الاحتياطية غير صالحة؛ لم تتغير بياناتك');
+        return;
+      }
+      final validatedSettings = restoredSettings is Map
+          ? {...defaultSettings(), ...Map<String, dynamic>.from(restoredSettings)}
+          : defaultSettings();
+
+      List<String>? validatedAccounts;
+      if (decoded['accounts'] != null) {
+        final rawAccounts = decoded['accounts'];
+        if (rawAccounts is! List || !rawAccounts.every((account) => account is Map)) {
+          msg('حسابات المستخدمين في النسخة غير صالحة؛ لم تتغير بياناتك');
+          return;
+        }
+        validatedAccounts = rawAccounts
+            .map((account) => jsonEncode(Map<String, dynamic>.from(account as Map)))
+            .toList();
       }
 
       final confirm = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('تأكيد الاستعادة'),
+          title: const Text('تأكيد الاستعادة الشاملة'),
           content: const Text(
-            'سيتم استبدال البيانات الحالية بالبيانات الموجودة في الملف. '
-            'هل تريد المتابعة؟',
+            'سيتم استبدال السجلات المحاسبية والإعدادات الحالية بمحتويات النسخة الاحتياطية. '
+            'في النسخ الشاملة ستُستعاد حسابات المدير والموظفين أيضاً. '
+            'لن يتم نقل ترخيص الجهاز أو مدة التجربة إلى هذا الجهاز. هل تريد المتابعة؟',
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('استعادة'),
-            ),
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('استعادة')),
           ],
         ),
       );
-
       if (confirm != true) return;
 
-      final restored = Map<String, dynamic>.from(decoded['data']);
-      final restoredSettings = decoded['settings'];
-      settings = restoredSettings is Map
-          ? {...defaultSettings(), ...Map<String, dynamic>.from(restoredSettings)}
-          : defaultSettings();
+      // احتفظ بنسخة من الحالة الحالية للرجوع إليها إذا فشلت أي كتابة.
+      final previousData = <String, List<Map<String, dynamic>>>{
+        for (final key in data.keys)
+          key: data[key]!.map((row) => Map<String, dynamic>.from(row)).toList(),
+      };
+      final previousSettings = Map<String, dynamic>.from(settings);
+      final prefs = await SharedPreferences.getInstance();
+      final previousAccounts = prefs.getStringList(_accountsStorageKey);
 
-      for (final key in data.keys) {
-        final value = restored[key];
-        if (value is List) {
-          data[key] = value
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList();
-        } else {
-          data[key] = [];
+      // كل التحقق اكتمل قبل الكتابة. إذا فشلت عملية الحفظ نعيد الحالة
+      // داخل الذاكرة والتخزين المحلي قدر الإمكان بدلاً من ترك استعادة جزئية.
+      try {
+        for (final key in data.keys) {
+          data[key] = validatedData[key]!;
         }
+        settings = validatedSettings;
+        if (validatedAccounts != null) {
+          await prefs.setStringList(_accountsStorageKey, validatedAccounts);
+        }
+        _appendAudit('استعادة نسخة احتياطية', 'backup', details: {
+          'formatVersion': version,
+          'createdAt': decoded['createdAt']?.toString(),
+          'restoredAccounts': validatedAccounts != null,
+        });
+        await saveData();
+      } catch (writeError) {
+        for (final key in data.keys) {
+          data[key] = previousData[key]!;
+        }
+        settings = previousSettings;
+        for (final key in data.keys) {
+          await prefs.setString(key, jsonEncode(previousData[key]));
+        }
+        await prefs.setString('app_settings', jsonEncode(previousSettings));
+        if (previousAccounts == null) {
+          await prefs.remove(_accountsStorageKey);
+        } else {
+          await prefs.setStringList(_accountsStorageKey, previousAccounts);
+        }
+        rethrow;
       }
-
-      await saveData();
-      setState(() {});
-      msg('تمت استعادة البيانات');
+      if (mounted) {
+        setState(() {});
+        msg(validatedAccounts == null
+            ? 'تمت استعادة البيانات والإعدادات. أعد تشغيل التطبيق لتحديث الجلسة.'
+            : 'تمت استعادة البيانات والإعدادات وحسابات المستخدمين. أعد تشغيل التطبيق لتحديث تسجيل الدخول.');
+      }
     } catch (e) {
       msg('تعذرت الاستعادة: $e');
     }
@@ -4315,10 +4237,10 @@ class _HomePageState extends State<HomePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text((settings['storeName'] ?? 'حلويات عمار').toString(),
+              Text((settings['storeName'] ?? 'اسم النشاط التجاري').toString(),
                 style: const TextStyle(color: Color(0xFFD8BC7B), fontSize: 25, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
-              const Text('إدارة المحل والمخزون والتصنيع', style: TextStyle(color: Colors.white70)),
+              const Text('إدارة النشاط التجاري والحسابات والمخزون', style: TextStyle(color: Colors.white70)),
             ],
           ),
         ),
@@ -4364,7 +4286,7 @@ class _HomePageState extends State<HomePage> {
       'type': 'التصنيف', 'quantity': 'الكمية', 'unit': 'الوحدة',
       'price': 'سعر الوحدة', 'total': 'الإجمالي', 'payment': 'طريقة الدفع',
       'date': 'التاريخ', 'amount': 'المبلغ', 'note': 'ملاحظات',
-      'totalCost': 'تكلفة التصنيع', 'unitCost': 'تكلفة الوحدة',
+      'totalCost': 'الإجمالي', 'unitCost': 'تكلفة الوحدة',
       'purchasePrice': 'سعر الشراء الافتراضي', 'salePrice': 'سعر البيع الافتراضي', 'minStock': 'الحد الأدنى للمخزون',
       'baseOutput': 'كمية الناتج المرجعية', 'name': 'الاسم', 'supplier': 'المورد',
     };
@@ -4394,114 +4316,33 @@ class _HomePageState extends State<HomePage> {
     Map<String, dynamic> row,
   ) async {
     final details = <Widget>[];
-
     void addLine(String label, dynamic value, [String field = '']) {
       if (value == null || value.toString().isEmpty) return;
-      details.add(
-        ListTile(
-          dense: true,
-          title: Text(label),
-          trailing: Text(
-            displayValue(field, value),
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-        ),
-      );
+      details.add(ListTile(
+        dense: true,
+        title: Text(label),
+        trailing: Text(displayValue(field, value), style: const TextStyle(fontWeight: FontWeight.w600)),
+      ));
     }
-
-    addLine('الصنف / المنتج', row['name']);
+    addLine('الاسم', row['name']);
     addLine('التصنيف', row['type'], 'type');
     addLine('الكمية', row['quantity']);
     addLine('الوحدة', row['unit']);
     addLine('سعر الوحدة', row['price'], 'price');
     addLine('الإجمالي', row['total'], 'total');
-    addLine('تكلفة التصنيع', row['totalCost'], 'totalCost');
-    addLine('تكلفة الوحدة', row['unitCost'], 'unitCost');
     addLine('طريقة الدفع', row['payment']);
     addLine('التاريخ', row['date']);
-    addLine('المورد / العميل', row['party']);
+    addLine('الجهة', row['party'] ?? row['supplier']);
     addLine('الملاحظات', row['note']);
-
-    final consumed = row['consumed'];
-    if (consumed is List && consumed.isNotEmpty) {
-      details.add(const Divider());
-      details.add(const ListTile(
-        title: Text(
-          'المواد المستهلكة',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-      ));
-
-      for (final item in consumed) {
-        if (item is! Map) continue;
-        details.add(ListTile(
-          dense: true,
-          title: Text('${item['name']} (${item['type']})'),
-          subtitle: Text(
-            '${item['quantity']} ${item['unit'] ?? ''}',
-          ),
-          trailing: Text(money(n(item['totalCost']))),
-        ));
-      }
-    }
-
-    final ingredients = row['ingredients'];
-    if (ingredients is List && ingredients.isNotEmpty) {
-      details.add(const Divider());
-      details.add(const ListTile(
-        title: Text('مكونات الوصفة',
-            style: TextStyle(fontWeight: FontWeight.bold)),
-      ));
-
-      for (final item in ingredients) {
-        if (item is! Map) continue;
-        details.add(ListTile(
-          dense: true,
-          title: Text('${item['name']} (${item['type']})'),
-          trailing: Text(
-            '${item['quantity']} ${item['unit'] ?? ''}',
-          ),
-        ));
-      }
-    }
-
-    final packaging = row['packaging'];
-    if (packaging is List && packaging.isNotEmpty) {
-      details.add(const Divider());
-      details.add(const ListTile(
-        title: Text('مواد التغليف',
-            style: TextStyle(fontWeight: FontWeight.bold)),
-      ));
-
-      for (final item in packaging) {
-        if (item is! Map) continue;
-        details.add(ListTile(
-          dense: true,
-          title: Text(item['name'].toString()),
-          trailing: Text('${item['quantity']} ${item['unit'] ?? ''}'),
-        ));
-      }
-    }
-
+    addLine('أُدخل بواسطة', row['createdBy']);
+    addLine('صفة المستخدم', row['createdByRole'] == 'manager' ? 'مدير' : row['createdByRole'] == 'employee' ? 'موظف' : row['createdByRole']);
+    if (!mounted) return;
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text('تفاصيل السجل'),
-        content: SizedBox(
-          width: 450,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: details,
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('إغلاق'),
-          ),
-        ],
+        content: SizedBox(width: 450, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: details))),
+        actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إغلاق'))],
       ),
     );
   }
@@ -4644,8 +4485,8 @@ class _HomePageState extends State<HomePage> {
         : '${created.hour.toString().padLeft(2, '0')}:${created.minute.toString().padLeft(2, '0')}';
     final ending = settings['invoicePrintEnding'] is Map
         ? Map<String, dynamic>.from(settings['invoicePrintEnding'] as Map) : <String, dynamic>{};
-    final endingText = (ending['content'] ?? 'شكراً لثقتكم بـ{اسم المحل}').toString()
-        .replaceAll('{اسم المحل}', (settings['storeName'] ?? 'حلويات عمار').toString())
+    final endingText = (ending['content'] ?? 'شكراً لثقتكم بـ{اسم النشاط التجاري}').toString()
+        .replaceAll('{اسم النشاط التجاري}', (settings['storeName'] ?? 'اسم النشاط التجاري').toString())
         .replaceAll('{الهاتف}', (settings['storePhone'] ?? '').toString())
         .replaceAll('{العنوان}', (settings['storeAddress'] ?? '').toString());
     final endingSize = a4Pdf
@@ -4663,7 +4504,7 @@ class _HomePageState extends State<HomePage> {
           child: pw.Directionality(textDirection: pw.TextDirection.rtl, child: pw.Column(
           crossAxisAlignment: a4Pdf ? a4CrossAlignment : pw.CrossAxisAlignment.stretch,
           children: [
-            pw.Center(child: pw.Text((settings['storeName'] ?? 'حلويات عمار').toString(), textAlign: pw.TextAlign.center,
+            pw.Center(child: pw.Text((settings['storeName'] ?? 'اسم النشاط التجاري').toString(), textAlign: pw.TextAlign.center,
               style: pw.TextStyle(font: font, fontSize: storeTitleSize, fontWeight: pw.FontWeight.bold))),
             if ((settings['storePhone'] ?? '').toString().trim().isNotEmpty)
               pw.Center(child: pw.Text('الهاتف: ${settings['storePhone']}', style: pw.TextStyle(font: font, fontSize: smallSize))),
@@ -4722,6 +4563,8 @@ class _HomePageState extends State<HomePage> {
     String keyName,
     Map<String, dynamic> invoice,
   ) async {
+    final requiredPage = keyName == 'sales' ? 6 : 1;
+    if (!hasPagePermission(requiredPage)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final sale = keyName == 'sales';
     final invoiceId = invoice['invoiceId']?.toString();
     if (invoiceId == null || invoiceId.isEmpty) {
@@ -4737,7 +4580,7 @@ class _HomePageState extends State<HomePage> {
     for (final row in oldRows) {
       final exists = items.any((item) => item['name'] == row['name'] && normalizeType(item['type']) == normalizeType(row['type']));
       if (!exists) {
-        items.add({'name': row['name'], 'type': normalizeType(row['type']), 'unit': row['baseUnit'] ?? row['unit'] ?? 'كغ'});
+        items.add({'name': row['name'], 'type': normalizeType(row['type']), 'unit': row['baseUnit'] ?? row['unit'] ?? defaultUnit});
       }
     }
 
@@ -4755,56 +4598,19 @@ class _HomePageState extends State<HomePage> {
       return;
     }
 
-    // في فواتير الشراء، اطلب معامل التحويل فقط للأكياس الجديدة التي لا تملكه.
-    if (!sale) {
-      for (final line in lines) {
-        if (normalizeType(line['type']) == 'تغليف' && n(line['conversionFactor']) <= 0) {
-          final conversion = await form(
-            title: 'إعداد تحويل مادة التغليف: ${line['name']}',
-            fields: [
-              FormInput('usageUnit', 'وحدة الاستهلاك', options: const ['قطعة', 'علبة', 'كرتونة'], initial: 'قطعة'),
-              FormInput('conversionFactor', 'كم وحدة استهلاك في وحدة الشراء؟', numeric: true),
-            ],
-          );
-          if (conversion == null) return;
-          final factor = n(conversion['conversionFactor']);
-          if (factor <= 0) { msg('أدخل معامل تحويل صحيحاً'); return; }
-          line['usageUnit'] = conversion['usageUnit'];
-          line['conversionFactor'] = factor;
-        }
-      }
-    }
-
-    final oldPackaging = <Map<String, dynamic>>[];
-    for (final row in oldRows) {
-      final used = row['packaging'];
-      if (used is List) {
-        for (final package in used) {
-          if (package is Map) oldPackaging.add(Map<String, dynamic>.from(package));
-        }
-      }
-    }
-    if (sale && oldPackaging.isNotEmpty && !lines.any((line) => line['packaging'] is List && (line['packaging'] as List).isNotEmpty)) {
-      lines.first['packaging'] = oldPackaging;
-    }
-
     if (!sale) {
       final oldPurchased = <String, double>{};
       final newPurchased = <String, double>{};
       for (final row in oldRows) {
         final type = normalizeType(row['type']);
         final key = '${row['name']}|$type';
-        final quantity = type == 'تغليف'
-            ? n(row['quantity']) * packagingFactor(row)
-            : (row.containsKey('baseQuantity') ? n(row['baseQuantity']) : n(row['quantity']));
+        final quantity = row.containsKey('baseQuantity') ? n(row['baseQuantity']) : n(row['quantity']);
         oldPurchased[key] = (oldPurchased[key] ?? 0) + quantity;
       }
       for (final line in lines) {
         final type = normalizeType(line['type']);
         final key = '${line['name']}|$type';
-        final quantity = type == 'تغليف'
-            ? n(line['quantity']) * packagingFactor(line)
-            : (line.containsKey('baseQuantity') ? n(line['baseQuantity']) : n(line['quantity']));
+        final quantity = line.containsKey('baseQuantity') ? n(line['baseQuantity']) : n(line['quantity']);
         newPurchased[key] = (newPurchased[key] ?? 0) + quantity;
       }
       for (final key in {...oldPurchased.keys, ...newPurchased.keys}) {
@@ -4833,30 +4639,6 @@ class _HomePageState extends State<HomePage> {
         final available = stock(parts[0], parts[1]) + (oldSold[entry.key] ?? 0);
         if (entry.value > available + 0.0000001) {
           msg('الكمية غير كافية من ${parts[0]}. المتوفر بعد احتساب الفاتورة الحالية: ${available.toStringAsFixed(2)}');
-          return;
-        }
-      }
-      final oldPackageTotals = <String, double>{};
-      for (final package in oldPackaging) {
-        final name = package['name'].toString();
-        oldPackageTotals[name] = (oldPackageTotals[name] ?? 0) + n(package['quantity']);
-      }
-      final newPackageTotals = <String, double>{};
-      for (final line in lines) {
-        final used = line['packaging'];
-        if (used is List) {
-          for (final package in used) {
-            if (package is Map) {
-              final name = package['name'].toString();
-              newPackageTotals[name] = (newPackageTotals[name] ?? 0) + n(package['quantity']);
-            }
-          }
-        }
-      }
-      for (final entry in newPackageTotals.entries) {
-        final available = stock(entry.key, 'تغليف') + (oldPackageTotals[entry.key] ?? 0);
-        if (entry.value > available + 0.0000001) {
-          msg('مخزون التغليف غير كافٍ من ${entry.key}');
           return;
         }
       }
@@ -4903,6 +4685,7 @@ class _HomePageState extends State<HomePage> {
     }
 
     final invoiceNumber = invoice['invoiceNumber'];
+    final oldDebtSnapshot = oldDebt == null ? null : Map<String, dynamic>.from(oldDebt);
     final updatedRows = lines.map((line) => <String, dynamic>{
       ...line,
       'payment': payment,
@@ -4946,6 +4729,28 @@ class _HomePageState extends State<HomePage> {
         data['debts']!.removeWhere((debt) => debt['invoiceId']?.toString() == invoiceId);
       }
     });
+    _appendAudit('تعديل فاتورة', keyName, recordId: invoiceId, details: {
+      'invoiceNumber': invoiceNumber, 'rowCount': updatedRows.length,
+      'linkedDebtBefore': oldDebtSnapshot,
+      'linkedDebtAfter': data['debts']!.where((debt) => debt['invoiceId']?.toString() == invoiceId)
+          .map((debt) => Map<String, dynamic>.from(debt)).toList(),
+    });
+    await _queueSyncOperation(action: 'upsert', section: keyName, recordId: invoiceId, payload: {
+      'invoiceId': invoiceId, 'invoiceNumber': invoiceNumber,
+      'rows': updatedRows, 'date': edited['date'], 'party': edited['party'],
+    });
+    final updatedLinkedDebts = data['debts']!.where((debt) => debt['invoiceId']?.toString() == invoiceId).toList();
+    if (updatedLinkedDebts.isNotEmpty) {
+      for (final linkedDebt in updatedLinkedDebts) {
+        await _queueSyncOperation(action: 'upsert', section: 'debts',
+          recordId: linkedDebt['id']?.toString() ?? 'debt:$invoiceId',
+          payload: Map<String, dynamic>.from(linkedDebt));
+      }
+    } else if (oldDebtSnapshot != null) {
+      await _queueSyncOperation(action: 'delete', section: 'debts',
+        recordId: oldDebtSnapshot['id']?.toString() ?? 'debt:$invoiceId',
+        payload: {'deletedRecord': oldDebtSnapshot, 'invoiceId': invoiceId});
+    }
     await saveData();
     msg('تم تعديل فاتورة ${sale ? 'المبيعات' : 'المشتريات'} رقم $invoiceNumber');
   }
@@ -4954,6 +4759,8 @@ class _HomePageState extends State<HomePage> {
     String keyName,
     Map<String, dynamic> invoice,
   ) async {
+    final requiredPage = keyName == 'sales' ? 6 : 1;
+    if (!hasPagePermission(requiredPage)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -4976,6 +4783,10 @@ class _HomePageState extends State<HomePage> {
     if (ok != true) return;
 
     final id = invoice['invoiceId']?.toString();
+    final deletedDebts = id == null || id.isEmpty
+        ? <Map<String, dynamic>>[]
+        : data['debts']!.where((row) => row['invoiceId']?.toString() == id)
+            .map((row) => Map<String, dynamic>.from(row)).toList();
     if (id == null || id.isEmpty) {
       final index = invoice['firstIndex'] as int;
       if (index >= 0 && index < data[keyName]!.length) {
@@ -4984,6 +4795,15 @@ class _HomePageState extends State<HomePage> {
     } else {
       data[keyName]!.removeWhere((row) => row['invoiceId']?.toString() == id);
       data['debts']!.removeWhere((row) => row['invoiceId']?.toString() == id);
+    }
+    _appendAudit('حذف فاتورة', keyName, recordId: id, details: {'invoiceNumber': invoice['invoiceNumber']});
+    await _queueSyncOperation(action: 'delete', section: keyName,
+      recordId: id ?? 'legacy-${invoice['invoiceNumber'] ?? DateTime.now().microsecondsSinceEpoch}',
+      payload: {'invoiceNumber': invoice['invoiceNumber'], 'invoiceId': id});
+    for (final removedDebt in deletedDebts) {
+      await _queueSyncOperation(action: 'delete', section: 'debts',
+        recordId: removedDebt['id']?.toString() ?? 'debt:${removedDebt['direction']}:${removedDebt['party']}:${removedDebt['date']}',
+        payload: {'deletedRecord': removedDebt, 'invoiceId': id});
     }
     await saveData();
     if (mounted) setState(() {});
@@ -4999,7 +4819,7 @@ class _HomePageState extends State<HomePage> {
     final allRows = keyName == 'expenses'
         ? data[keyName]!.where((row) => row['isStockIssue'] != true).toList()
         : data[keyName]!;
-    final hasDateFilter = ['purchases', 'sales', 'expenses', 'productions'].contains(keyName);
+    final hasDateFilter = ['purchases', 'sales', 'expenses'].contains(keyName);
     final rows = hasDateFilter
         ? allRows.where((row) => _isWithinListRange(keyName, row)).toList()
         : allRows;
@@ -5098,14 +4918,12 @@ class _HomePageState extends State<HomePage> {
                             title: Text(name.toString()),
                             subtitle: Text(details),
                             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                              if (keyName == 'recipes' || keyName == 'items' || keyName == 'productions' || keyName == 'expenses')
+                              if (keyName == 'items' || keyName == 'expenses')
                                 IconButton(
                                   tooltip: 'تعديل',
                                   icon: const Icon(Icons.edit_outlined, color: Color(0xFFB89550)),
                                   onPressed: () {
-                                    if (keyName == 'recipes') editRecipe(row);
-                                    else if (keyName == 'items') editItem(row);
-                                    else if (keyName == 'productions') addProduction(existing: row);
+                                    if (keyName == 'items') editItem(row);
                                     else if (keyName == 'expenses') editExpense(row);
                                   },
                                 ),
@@ -5127,6 +4945,7 @@ class _HomePageState extends State<HomePage> {
   // ---------------- المخزون ----------------
 
   Future<void> addStockAdjustment() async {
+    if (!hasPagePermission(10)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final candidates = stockItems;
     if (candidates.isEmpty) {
       msg('لا توجد أصناف أو مواد مسجلة لتسوية جردها');
@@ -5190,11 +5009,22 @@ class _HomePageState extends State<HomePage> {
       'note': selected['note'] ?? '',
       'date': selected['date'] ?? today(),
     };
+    Map<String, dynamic>? linkedWasteExpense;
     setState(() {
       data['stockAdjustments']!.add(record);
+      _appendAudit('تسوية جرد', 'stockAdjustments',
+          recordId: record['adjustmentId']?.toString(),
+          details: {
+            'item': name,
+            'type': type,
+            'previousQuantity': current,
+            'countedQuantity': countedBase,
+            'delta': delta,
+            'reason': selected['reason'] ?? 'جرد فعلي',
+          });
       // النقص الناتج عن تلف غير مسجل يعالج كمصروف داخلي غير نقدي، دون التأثير على الصندوق.
       if (delta < 0 && selected['reason'] == 'تلف غير مسجل') {
-        data['expenses']!.add({
+        linkedWasteExpense = <String, dynamic>{
           'expenseId': record['adjustmentId'],
           'name': 'هدر وتالف - $name',
           'amount': -delta * cost,
@@ -5203,9 +5033,22 @@ class _HomePageState extends State<HomePage> {
           'note': 'تسوية جرد: ${selected['note'] ?? ''}',
           'date': selected['date'] ?? today(),
           'isStockAdjustment': true,
-        });
+        };
+        data['expenses']!.add(linkedWasteExpense!);
+        _appendAudit('إضافة مصروف تلف مرتبط بتسوية جرد', 'expenses',
+            recordId: linkedWasteExpense!['expenseId']?.toString(),
+            details: {'adjustmentId': record['adjustmentId'], 'amount': linkedWasteExpense!['amount']});
       }
     });
+    await _queueSyncOperation(
+      action: 'upsert', section: 'stockAdjustments',
+      recordId: record['adjustmentId'].toString(), payload: Map<String, dynamic>.from(record));
+    if (linkedWasteExpense != null) {
+      await _queueSyncOperation(
+        action: 'upsert', section: 'expenses',
+        recordId: linkedWasteExpense!['expenseId'].toString(),
+        payload: Map<String, dynamic>.from(linkedWasteExpense!));
+    }
     await saveData();
     msg('تم تسجيل تسوية الجرد. الرصيد الجديد: ${countedBase.toStringAsFixed(3)} $baseUnit');
   }
@@ -5216,9 +5059,10 @@ class _HomePageState extends State<HomePage> {
     final outOfStockItems = allRows.where((row) =>
         stock(row['name'].toString(), normalizeType(row['type'])) <= 0.000001).length;
     final filteredRows = allRows.where((row) {
+      final nameMatches = row['name'].toString().toLowerCase().contains(inventorySearchQuery.trim().toLowerCase());
+      if (!nameMatches) return false;
       if (inventoryTypeFilter == 'الكل') return true;
       final normalized = normalizeType(row['type']);
-      if (inventoryTypeFilter == 'مصنع') return normalized == 'مصنّع';
       return normalized == inventoryTypeFilter;
     }).toList()
       ..sort((a, b) => a['name'].toString().compareTo(b['name'].toString()));
@@ -5226,10 +5070,7 @@ class _HomePageState extends State<HomePage> {
       final name = row['name'].toString();
       final type = normalizeType(row['type']);
       final quantity = stock(name, type);
-      final lastPrice = type == 'مصنّع'
-          ? manufacturedUnitCost(name)
-          : latestPurchasePrice(name, type);
-      return sum + quantity * lastPrice;
+      return sum + quantity * latestPurchasePrice(name, type);
     });
 
     Widget metricCard({
@@ -5290,7 +5131,7 @@ class _HomePageState extends State<HomePage> {
       );
     }
 
-    const filterOptions = ['الكل', 'خام', 'جاهز', 'مصنع', 'تغليف'];
+    final filterOptions = ['الكل', ...types];
 
     return Column(
       children: [
@@ -5351,6 +5192,19 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: TextField(
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              labelText: 'بحث عن مادة في المخزون',
+              hintText: 'اكتب اسم المادة...',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (value) => setState(() => inventorySearchQuery = value),
+          ),
+        ),
+        Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
           child: Align(
             alignment: Alignment.centerRight,
@@ -5401,7 +5255,7 @@ class _HomePageState extends State<HomePage> {
                     child: Text(
                       inventoryTypeFilter == 'الكل'
                           ? 'إجمالي قيمة المخزون'
-                          : 'إجمالي قيمة المواد بعد التصفية (${inventoryTypeFilter == 'مصنع' ? 'مصنع' : inventoryTypeFilter})',
+                          : 'إجمالي قيمة المواد بعد التصفية ($inventoryTypeFilter)',
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -5425,7 +5279,7 @@ class _HomePageState extends State<HomePage> {
               ? Center(
                   child: Text(allRows.isEmpty
                       ? 'لا توجد مواد مسجلة في المخزن'
-                      : 'لا توجد مواد ضمن هذا التصنيف'),
+                      : inventorySearchQuery.trim().isNotEmpty ? 'لا توجد مادة بهذا الاسم' : 'لا توجد مواد ضمن هذا التصنيف'),
                 )
               : SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(10, 4, 10, 16),
@@ -5441,23 +5295,27 @@ class _HomePageState extends State<HomePage> {
                         ),
                         columnSpacing: 22,
                         columns: const [
-                          DataColumn(label: Text('المادة')),
+                          DataColumn(label: Text('تسلسل')),
+                          DataColumn(label: Text('اسم الصنف')),
                           DataColumn(label: Text('النوع')),
-                          DataColumn(label: Text('الكمية')),
-                          DataColumn(label: Text('آخر سعر شراء / تصنيع')),
-                          DataColumn(label: Text('قيمة المادة')),
+                          DataColumn(label: Text('الكمية المتوفرة')),
+                          DataColumn(label: Text('آخر سعر شراء')),
+                          DataColumn(label: Text('قيمتها')),
                           DataColumn(label: Text('الحالة')),
                         ],
-                        rows: filteredRows.map((row) {
+                        rows: filteredRows.asMap().entries.map((entry) {
+                          final row = entry.value;
+                          final sequence = entry.key + 1;
                           final name = row['name'].toString();
                           final type = normalizeType(row['type']);
                           final quantity = stock(name, type);
                           final unit = row['unit']?.toString() ?? 'وحدة';
-                          final lastPrice = type == 'مصنّع' ? manufacturedUnitCost(name) : latestPurchasePrice(name, type);
+                          final lastPrice = latestPurchasePrice(name, type);
                           final available = quantity > 0.000001;
                           return DataRow(cells: [
+                            DataCell(Text(sequence.toString())),
                             DataCell(Text(name, style: const TextStyle(fontWeight: FontWeight.w600))),
-                            DataCell(Text(type == 'مصنّع' ? 'مصنع' : type)),
+                            DataCell(Text(type)),
                             DataCell(Text('${quantity.toStringAsFixed(2)} $unit')),
                             DataCell(Text(money(lastPrice))),
                             DataCell(Text(money(quantity * lastPrice))),
@@ -5486,106 +5344,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  // ---------------- البضاعة الناتجة ----------------
-
-  Widget finishedGoodsPage() {
-    final grouped = <String, Map<String, dynamic>>{};
-    final filteredProductions = data['productions']!.where((row) => _isWithinListRange('finishedGoods', row)).toList();
-
-    for (final production in filteredProductions) {
-      final name = production['name'].toString();
-      final unit = production['unit'] ?? 'كغ';
-
-      grouped.putIfAbsent(name, () => {
-            'name': name,
-            'unit': unit,
-            'produced': 0.0,
-            'cost': 0.0,
-          });
-
-      grouped[name]!['produced'] =
-          n(grouped[name]!['produced']) + n(production['quantity']);
-      grouped[name]!['cost'] =
-          n(grouped[name]!['cost']) + n(production['totalCost']);
-    }
-
-    return Column(
-      children: [
-        heading(
-          'البضاعة الناتجة',
-          'إجمالي الإنتاج للدفعات ضمن الفترة المحددة',
-        ),
-        _listDateRangeBar('finishedGoods'),
-        Expanded(
-          child: grouped.isEmpty
-              ? const Center(child: Text('لا توجد منتجات مصنعة'))
-              : ListView(
-                  children: grouped.values.map((item) {
-                    final name = item['name'].toString();
-                    final quantity = n(item['produced']);
-                    final remaining = stock(name, 'مصنّع');
-
-                    return Card(
-                      margin: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 5),
-                      child: ListTile(
-                        title: Text(name),
-                        subtitle: Text(
-                          'إجمالي الإنتاج: ${quantity.toStringAsFixed(2)} ${item['unit']}\n'
-                          'المتبقي الحالي بعد المبيعات: ${remaining.toStringAsFixed(2)} ${item['unit']}',
-                        ),
-                        isThreeLine: true,
-                        trailing: const Icon(Icons.inventory_2),
-                        onTap: () {
-                          final batches = filteredProductions
-                              .where((p) => p['name'] == name)
-                              .toList();
-
-                          showDialog<void>(
-                            context: context,
-                            builder: (context) => AlertDialog(
-                              title: Text('دفعات $name'),
-                              content: SizedBox(
-                                width: 420,
-                                child: ListView(
-                                  shrinkWrap: true,
-                                  children: batches.map((batch) {
-                                    return ListTile(
-                                      title: Text(
-                                        '${batch['quantity']} ${batch['unit']}',
-                                      ),
-                                      subtitle: Text(
-                                        'التاريخ: ${batch['date']}\n'
-                                        'التكلفة: ${money(n(batch['totalCost']))}',
-                                      ),
-                                      onTap: () {
-                                        Navigator.pop(context);
-                                        showRecordDetails(
-                                          'productions',
-                                          batch,
-                                        );
-                                      },
-                                    );
-                                  }).toList(),
-                                ),
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(context),
-                                  child: const Text('إغلاق'),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    );
-                  }).toList(),
-                ),
-        ),
-      ],
-    );
-  }
 
   // ---------------- العملاء والموردون ----------------
 
@@ -5654,6 +5412,7 @@ class _HomePageState extends State<HomePage> {
   // ---------------- الديون ----------------
 
   Future<void> editDebt(Map<String, dynamic> debt) async {
+    if (!hasPagePermission(8)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final invoiceId = debt['invoiceId']?.toString();
     final expenseId = debt['expenseId']?.toString();
     final linked = (invoiceId != null && invoiceId.isNotEmpty) ||
@@ -5670,23 +5429,47 @@ class _HomePageState extends State<HomePage> {
         ],
       );
       if (v == null) return;
+      final debtBefore = Map<String, dynamic>.from(debt);
+      final changedInvoiceRows = <Map<String, dynamic>>[];
+      final changedExpenses = <Map<String, dynamic>>[];
       setState(() {
         debt['note'] = v['note'] ?? '';
         debt['date'] = v['date'];
         if (invoiceId != null && invoiceId.isNotEmpty) {
           final key = debt['direction'] == 'in' ? 'sales' : 'purchases';
           for (final row in data[key]!) {
-            if (row['invoiceId']?.toString() == invoiceId) row['date'] = v['date'];
+            if (row['invoiceId']?.toString() == invoiceId) {
+              row['date'] = v['date'];
+              changedInvoiceRows.add(Map<String, dynamic>.from(row));
+            }
           }
         }
         if (expenseId != null && expenseId.isNotEmpty) {
           for (final expense in data['expenses']!) {
             if (expense['expenseId']?.toString() == expenseId) {
               expense['date'] = v['date'];
+              changedExpenses.add(Map<String, dynamic>.from(expense));
             }
           }
         }
+        _appendAudit('تعديل', 'debts', recordId: debt['id']?.toString() ?? invoiceId ?? expenseId,
+            details: {'before': debtBefore, 'after': Map<String, dynamic>.from(debt),
+              'note': v['note'], 'date': v['date'],
+              'changedInvoiceRows': changedInvoiceRows.length, 'changedExpenses': changedExpenses.length});
       });
+      await _queueSyncOperation(action: 'upsert', section: 'debts', recordId: debt['id']?.toString() ?? invoiceId ?? expenseId ?? 'linked-debt', payload: Map<String, dynamic>.from(debt));
+      if (invoiceId != null && invoiceId.isNotEmpty && changedInvoiceRows.isNotEmpty) {
+        final key = debt['direction'] == 'in' ? 'sales' : 'purchases';
+        final groups = invoiceGroups(key).where((group) => group['invoiceId']?.toString() == invoiceId).toList();
+        final group = groups.isEmpty ? null : groups.first;
+        await _queueSyncOperation(action: 'upsert', section: key, recordId: invoiceId,
+            payload: {'invoiceId': invoiceId, 'invoiceNumber': group?['invoiceNumber'],
+              'rows': group?['rows'] ?? changedInvoiceRows, 'date': v['date'], 'party': group?['party']});
+      }
+      for (final expense in changedExpenses) {
+        await _queueSyncOperation(action: 'upsert', section: 'expenses',
+            recordId: expense['expenseId']?.toString() ?? expenseId!, payload: expense);
+      }
       await saveData();
       msg('تم تعديل بيانات الدين المرتبط');
       return;
@@ -5721,6 +5504,7 @@ class _HomePageState extends State<HomePage> {
       msg('لا يمكن تغيير الطرف أو نوع الدين لوجود تسديدات سابقة مرتبطة به');
       return;
     }
+    final debtBefore = Map<String, dynamic>.from(debt);
     setState(() {
       debt['party'] = party;
       debt['direction'] = newDirection;
@@ -5728,12 +5512,19 @@ class _HomePageState extends State<HomePage> {
       debt['remaining'] = remaining;
       debt['note'] = v['note'] ?? '';
       debt['date'] = v['date'];
+      _appendAudit('تعديل', 'debts', recordId: debt['id']?.toString() ?? 'debt:$oldDirection:$oldParty', details: {
+        'before': debtBefore, 'after': Map<String, dynamic>.from(debt),
+        'partyBefore': oldParty, 'partyAfter': party,
+        'amountAfter': amount, 'remainingAfter': remaining,
+      });
     });
+    await _queueSyncOperation(action: 'upsert', section: 'debts', recordId: debt['id']?.toString() ?? 'debt:$oldDirection:$oldParty', payload: Map<String, dynamic>.from(debt));
     await saveData();
     msg('تم تعديل الدين');
   }
 
   Future<void> deleteDebt(Map<String, dynamic> debt) async {
+    if (!hasPagePermission(8)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final invoiceId = debt['invoiceId']?.toString();
     final expenseId = debt['expenseId']?.toString();
     final party = debt['party']?.toString() ?? '';
@@ -5778,10 +5569,19 @@ class _HomePageState extends State<HomePage> {
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حذف'))],
     ));
     if (ok != true) return;
+    final deletedDebt = Map<String, dynamic>.from(debt);
+    final deletedExpense = linkedExpense ? data['expenses']!.where((e) => e['expenseId']?.toString() == expenseId).map((e) => Map<String, dynamic>.from(e)).toList() : <Map<String, dynamic>>[];
     setState(() {
       data['debts']!.remove(debt);
       if (linkedExpense) data['expenses']!.removeWhere((e) => e['expenseId']?.toString() == expenseId);
+      _appendAudit('حذف', 'debts', recordId: debt['id']?.toString() ?? expenseId, details: {'deletedDebt': deletedDebt, 'deletedExpenses': deletedExpense});
     });
+    await _queueSyncOperation(action: 'delete', section: 'debts', recordId: debt['id']?.toString() ?? expenseId ?? 'debt:$direction:$party', payload: {'deletedRecord': deletedDebt, 'deletedExpenses': deletedExpense});
+    if (linkedExpense) {
+      for (final row in deletedExpense) {
+        await _queueSyncOperation(action: 'delete', section: 'expenses', recordId: row['expenseId']?.toString() ?? 'expense:$expenseId', payload: {'deletedRecord': row});
+      }
+    }
     await saveData();
     msg('تم حذف الدين');
   }
@@ -5945,13 +5745,8 @@ class _HomePageState extends State<HomePage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        heading(title, 'حسب تصنيف البضاعة المباعة'),
-        reportCategory('مبيعات خام', salesType('خام', start, end)),
-        reportCategory('مبيعات جاهز', salesType('جاهز', start, end)),
-        reportCategory('مبيعات مصنّع', salesType('مصنّع', start, end)),
-        ...types
-            .where((type) => !['خام', 'جاهز', 'مصنّع', 'تغليف'].contains(type))
-            .map((type) => reportCategory('مبيعات $type', salesType(type, start, end))),
+        heading(title, 'حسب التصنيفات التي يحددها المستخدم'),
+        ...types.map((type) => reportCategory('مبيعات $type', salesType(type, start, end))),
         reportCategory(
           'إجمالي المبيعات',
           periodSum('sales', 'total', start, end),
@@ -6037,18 +5832,11 @@ class _HomePageState extends State<HomePage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         heading(title, 'تفصيل المشتريات والمصاريف حسب الفترة'),
-        reportCategory('مشتريات جاهز', purchaseTypeSum('جاهز', start, end)),
-        reportCategory('مشتريات خام', purchaseTypeSum('خام', start, end)),
-        ...types
-            .where((type) => !['خام', 'جاهز', 'تغليف'].contains(type))
-            .map((type) => reportCategory('مشتريات $type', purchaseTypeSum(type, start, end))),
+        ...types.map((type) => reportCategory('مشتريات $type', purchaseTypeSum(type, start, end))),
         heading('تفصيل المصاريف', 'اضغط على أي نوع مصروف لعرض عملياته'),
         ..._expenseBreakdown(start, end),
         reportCategory('إجمالي المصاريف', periodSum('expenses', 'amount', start, end)),
-        reportCategory('إجمالي المشتريات والمصاريف',
-            purchaseTypeSum('جاهز', start, end) +
-            purchaseTypeSum('خام', start, end) +
-            periodSum('expenses', 'amount', start, end)),
+        reportCategory('إجمالي المشتريات والمصاريف', periodSum('purchases', 'total', start, end) + periodSum('expenses', 'amount', start, end)),
       ],
     );
   }
@@ -6084,7 +5872,7 @@ class _HomePageState extends State<HomePage> {
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           child: Text(
-            'تنبيه: تكلفة الصنف هنا تعتمد على آخر تكلفة شراء أو تصنيع مسجلة حالياً، وليست التكلفة التاريخية وقت البيع؛ لذلك الرقم تقديري وليس صافي ربح محاسبياً مؤكداً.',
+            'تنبيه: تكلفة الصنف هنا تعتمد على آخر تكلفة شراء مسجلة حالياً، وليست التكلفة التاريخية وقت البيع؛ لذلك الرقم تقديري وليس صافي ربح محاسبياً مؤكداً.',
             style: TextStyle(color: Colors.deepOrange),
           ),
         ),
@@ -6171,7 +5959,7 @@ class _HomePageState extends State<HomePage> {
       if (row['type'] == 'إيداع') {
         add(row, 'إيداع', (row['note'] ?? 'إيداع').toString(), '—', n(row['amount']), 0);
       } else {
-        add(row, 'سحب شخصي', (row['note'] ?? 'سحب شخصي').toString(), 'صاحب المحل', 0, n(row['amount']));
+        add(row, 'سحب شخصي', (row['note'] ?? 'سحب شخصي').toString(), 'صاحب النشاط التجاري', 0, n(row['amount']));
       }
     }
     events.sort((a, b) => (a['date'] as DateTime).compareTo(b['date'] as DateTime));
@@ -6288,31 +6076,12 @@ class _HomePageState extends State<HomePage> {
       lines.add('عدد الأصناف والمواد: ${stockItems.length}');
       lines.add('الأصناف النافدة: $emptyCount');
       lines.add('إجمالي قيمة المخزون: ${money(currentStockValue)}');
-    } else if (id == 'production') {
-      final rows = data['productions']!.where(inRange).toList()
-        ..sort((a, b) => (rowDate(b) ?? DateTime(2000)).compareTo(rowDate(a) ?? DateTime(2000)));
-      final quantityTotal = rows.fold<double>(0, (sum, row) => sum + n(row['quantity']));
-      final costTotal = rows.fold<double>(0, (sum, row) => sum + n(row['totalCost']));
-      lines.add('إجمالي كميات الإنتاج: ${quantityTotal.toStringAsFixed(2)}');
-      lines.add('عدد عمليات التصنيع: ${rows.length}');
-      lines.add('إجمالي تكلفة الإنتاج: ${money(costTotal)}');
-      lines.add('تفاصيل عمليات التصنيع:');
-      for (final row in rows) {
-        final date = rowDate(row)?.toIso8601String().substring(0, 10) ?? 'غير محدد';
-        lines.add('$date — ${row['name'] ?? row['product'] ?? 'إنتاج'} — الكمية: ${n(row['quantity']).toStringAsFixed(2)} ${row['unit'] ?? ''} — تكلفة الإنتاج: ${money(n(row['totalCost']))} — تكلفة الوحدة: ${money(n(row['unitCost']))}');
-        final consumed = row['consumed'];
-        if (consumed is List) {
-          for (final material in consumed.whereType<Map>()) {
-            lines.add('  مادة: ${material['name'] ?? ''} — كمية: ${n(material['quantity']).toStringAsFixed(3)} ${material['unit'] ?? ''} — تكلفة الوحدة: ${money(n(material['unitCost']))} — إجمالي التكلفة: ${money(n(material['totalCost']))}');
-          }
-        }
-      }
     } else if (id == 'profit') {
       final salesRows = data['sales']!.where(inRange).toList();
       final revenue = salesRows.fold<double>(0, (sum, row) => sum + n(row['total']));
       double goodsCost = 0;
       lines.add('إجمالي المبيعات: ${money(revenue)}');
-      lines.add('تكلفة المواد المباعة وفق آخر تكلفة شراء/تصنيع مسجلة (دون التغليف):');
+      lines.add('تكلفة المواد المباعة وفق آخر تكلفة شراء مسجلة:');
       for (final row in salesRows) {
         final cost = n(row['quantity']) * unitCost(row['name'].toString(), normalizeType(row['type']));
         goodsCost += cost;
@@ -6326,7 +6095,7 @@ class _HomePageState extends State<HomePage> {
       }
       lines.add('إجمالي المصاريف: ${money(expensesTotal)}');
       lines.add('الربح التقديري بعد خصم تكلفة المواد ومصاريف التشغيل: ${money(revenue - goodsCost - expensesTotal)}');
-      lines.add('تنبيه: هذا تقدير يعتمد على آخر تكلفة شراء/تصنيع مسجلة حالياً، وليس ربحاً محاسبياً نهائياً أو تكلفة تاريخية وقت البيع.');
+      lines.add('تنبيه: هذا تقدير يعتمد على آخر تكلفة شراء مسجلة حالياً، وليس ربحاً محاسبياً نهائياً أو تكلفة تاريخية وقت البيع.');
     } else if (id == 'best') {
       final totals=<String,double>{}; final revenues=<String,double>{};
       for(final r in data['sales']!.where(inRange)){final name=r['name'].toString(); totals[name]=(totals[name]??0)+n(r['quantity']); revenues[name]=(revenues[name]??0)+n(r['total']);}
@@ -6399,30 +6168,6 @@ class _HomePageState extends State<HomePage> {
     )));
   }
 
-  Future<void> _showProductionDetails(Map<String, dynamic> row) async {
-    final consumed = row['consumed'] is List ? (row['consumed'] as List).whereType<Map>().toList() : <Map>[];
-    final title = 'تفاصيل تصنيع ${row['name'] ?? row['product'] ?? ''}';
-    final lines = <String>['التاريخ: ${rowDate(row)?.toIso8601String().substring(0, 16) ?? 'غير محدد'}', 'رقم سند التصنيع: ${row['productionId'] ?? row['invoiceId'] ?? '—'}', 'المنتج: ${row['name'] ?? row['product'] ?? ''}', 'كمية الإنتاج: ${n(row['quantity']).toStringAsFixed(3)} ${row['unit'] ?? ''}', 'إجمالي تكلفة الإنتاج: ${money(n(row['totalCost']))}', 'تكلفة وحدة المنتج: ${money(n(row['unitCost']))}', ...consumed.map((m) => '${m['name'] ?? 'مادة'} — ${n(m['quantity']).toStringAsFixed(3)} ${m['unit'] ?? ''} — تكلفة الوحدة ${money(n(m['unitCost']))} — الإجمالي ${money(n(m['totalCost']))}')];
-    if (!mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => Scaffold(
-      appBar: AppBar(title: Text(title), actions: [IconButton(tooltip: 'طباعة / PDF', icon: const Icon(Icons.picture_as_pdf_outlined), onPressed: () => printPdfReport(title, lines, rowDate(row) ?? dateOnly(DateTime.now()), rowDate(row) ?? dateOnly(DateTime.now())))]),
-      body: ListView(padding: const EdgeInsets.all(14), children: [
-        Card(child: ListTile(title: Text((row['name'] ?? row['product'] ?? '').toString()), subtitle: Text('رقم السند: ${row['productionId'] ?? row['invoiceId'] ?? '—'}'), trailing: Text('${n(row['quantity']).toStringAsFixed(2)} ${row['unit'] ?? ''}'))),
-        Card(child: ListTile(title: const Text('إجمالي تكلفة التصنيع'), trailing: Text(money(n(row['totalCost']))))),
-        Card(child: ListTile(title: const Text('تكلفة وحدة المنتج'), trailing: Text(money(n(row['unitCost']))))),
-        heading('المواد المستهلكة', 'الكميات والتكاليف المسجلة لكل مادة'),
-        if (consumed.isEmpty) const Text('لا توجد تفاصيل مواد محفوظة لهذه العملية.'),
-        ...consumed.map((m) => Card(
-          child: ListTile(
-            title: Text((m['name'] ?? 'مادة').toString()),
-            subtitle: Text('الكمية: ${n(m['quantity']).toStringAsFixed(3)} ${m['unit'] ?? ''} • تكلفة الوحدة: ${money(n(m['unitCost']))}'),
-            trailing: Text(money(n(m['totalCost']))),
-          ),
-        )),
-      ]),
-    )));
-  }
-
   Future<void> printPdfReport(String title, List<String> lines, DateTime start, DateTime end) async {
     final fontData = await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
     final arabicFont = pw.Font.ttf(fontData);
@@ -6448,7 +6193,7 @@ class _HomePageState extends State<HomePage> {
           : <String, dynamic>{},
     );
     final headerTemplate = (headerConfig['content'] ??
-        '{اسم المحل}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}').toString();
+        '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}').toString();
     final footerTemplate = (footerConfig['content'] ??
         'صفحة {صفحة} من {عدد الصفحات}').toString();
     final headerFontSize = (headerConfig['fontSize'] as num?)?.toDouble() ?? 9.0;
@@ -6467,7 +6212,7 @@ class _HomePageState extends State<HomePage> {
     String replacePrintTokens(String template, {int? pageNumber, int? pagesCount}) {
       final printedAt = DateTime.now().toIso8601String().substring(0, 16).replaceFirst('T', ' ');
       return template
-          .replaceAll('{اسم المحل}', (settings['storeName'] ?? 'حلويات عمار').toString())
+          .replaceAll('{اسم النشاط التجاري}', (settings['storeName'] ?? 'اسم النشاط التجاري').toString())
           .replaceAll('{الهاتف}', (settings['storePhone'] ?? '').toString())
           .replaceAll('{العنوان}', (settings['storeAddress'] ?? '').toString())
           .replaceAll('{عنوان التقرير}', title)
@@ -6891,32 +6636,11 @@ class _HomePageState extends State<HomePage> {
       final cost = n(row['price']) > 0 ? n(row['price']) : (quantity > 0 ? n(row['total']) / quantity : 0.0);
       addEvent(row, 'شراء', quantity, 0.0, cost.toDouble(), (row['invoiceId'] ?? row['purchaseId'] ?? '—').toString(), 'فاتورة شراء');
     }
-    for (final row in data['productions']!) {
-      if (row['name'] == name && type == 'مصنّع') {
-        final quantity = n(row['quantity']);
-        addEvent(row, 'إنتاج', quantity, 0, n(row['unitCost']), (row['productionId'] ?? row['invoiceId'] ?? '—').toString(), 'ناتج تصنيع');
-      }
-      final consumed = row['consumed'];
-      if (consumed is! List) continue;
-      for (final material in consumed.whereType<Map>()) {
-        if (material['name'] != name || normalizeType(material['type']) != type) continue;
-        final quantity = n(material['baseQuantity'] ?? material['quantity']);
-        final cost = n(material['unitCost']);
-        addEvent(row, 'استهلاك في التصنيع', 0, quantity, cost, (row['productionId'] ?? row['invoiceId'] ?? '—').toString(), 'تصنيع ${row['name'] ?? 'منتج'}');
-      }
-    }
     for (final row in data['sales']!) {
       if (row['name'] == name && normalizeType(row['type']) == type) {
         final quantity = n(row['baseQuantity'] ?? row['quantity']);
         final cost = n(row['unitCost']) > 0 ? n(row['unitCost']) : unitCost(name, type);
         addEvent(row, 'بيع', 0, quantity, cost, (row['invoiceId'] ?? row['saleId'] ?? '—').toString(), 'فاتورة بيع');
-      }
-      final packaging = row['packaging'];
-      if (packaging is List) for (final pack in packaging.whereType<Map>()) {
-        if (pack['name'] != name || normalizeType(pack['type']) != type) continue;
-        final quantity = n(pack['baseQuantity'] ?? pack['quantity']);
-        final cost = n(pack['unitCost']) > 0 ? n(pack['unitCost']) : unitCost(name, type);
-        addEvent(row, 'صرف تغليف مع البيع', 0, quantity, cost, (row['invoiceId'] ?? row['saleId'] ?? '—').toString(), 'تغليف فاتورة بيع');
       }
     }
     for (final row in data['stockIssues']!) {
@@ -7066,7 +6790,7 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(height: 8),
             DropdownButtonFormField<String>(value: paymentFilter, decoration: const InputDecoration(labelText: 'نوع الدفع', border: OutlineInputBorder(), isDense: true), items: const ['الكل', 'نقدي', 'آجل'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) { if (v != null) refresh(() => paymentFilter = v); }),
             const SizedBox(height: 8),
-            DropdownButtonFormField<String>(value: salesTypeFilter, decoration: const InputDecoration(labelText: 'تصفية حسب نوع المادة', border: OutlineInputBorder(), isDense: true), items: ['الكل', ...types].map((v) => DropdownMenuItem(value: v, child: Text(v == 'مصنّع' ? 'مصنع' : v))).toList(), onChanged: (v) { if (v != null) refresh(() => salesTypeFilter = v); }),
+            DropdownButtonFormField<String>(value: salesTypeFilter, decoration: const InputDecoration(labelText: 'تصفية حسب نوع المادة', border: OutlineInputBorder(), isDense: true), items: ['الكل', ...types].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) { if (v != null) refresh(() => salesTypeFilter = v); }),
             const SizedBox(height: 10),
             if (rows.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('لا توجد فواتير مطابقة للفلاتر المحددة.'))
             else SingleChildScrollView(scrollDirection: Axis.horizontal, child: ResponsiveDataTable(
@@ -7210,6 +6934,10 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> openReport(String id, String title) async {
+    if (!hasPagePermission(11)) {
+      msg('ليس لديك صلاحية لعرض التقارير.');
+      return;
+    }
     if (id == 'sales') {
       await showSalesOverviewReport();
       return;
@@ -7259,8 +6987,8 @@ class _HomePageState extends State<HomePage> {
     String purchaseTypeFilter = 'الكل';
     String expenseSearch = '';
     String expensePaymentFilter = 'الكل';
-    String productionSearch = '';
     String profitTypeFilter = 'الكل';
+    String profitSearch = '';
     String reportSortKey = '';
     bool reportSortAscending = true;
     final List<Map<String, dynamic>> reportSortRules = [];
@@ -7376,6 +7104,7 @@ class _HomePageState extends State<HomePage> {
                 case 'profit_sales': return entry.value['sales'];
                 case 'profit_unitcost': return entry.value['quantity'] > 0 ? entry.value['cost'] / entry.value['quantity'] : 0.0;
                 case 'profit_cost': return entry.value['cost'];
+                case 'profit_estimated': return entry.value['sales'] - entry.value['cost'];
                 default: return entry.value['sales'] - entry.value['cost'];
               }
             }, a, b));
@@ -7402,43 +7131,6 @@ class _HomePageState extends State<HomePage> {
           }
           if (reportSortKey.startsWith('buy_')) purchaseRows.sort((a, b) => compareReportRows(a, b, reportSortKey));
           if (reportSortKey.startsWith('exp_')) expenseRows.sort((a, b) => compareReportRows(a, b, reportSortKey));
-          final productionRows = data['productions']!.where((row) {
-            final date = rowDate(row); if (date == null) return false;
-            final day = dateOnly(date);
-            if (day.isBefore(dateOnly(start)) || day.isAfter(dateOnly(end))) return false;
-            final query = productionSearch.trim().toLowerCase();
-            if (query.isEmpty) return true;
-            final searchableValues = <String>[
-              date.toIso8601String(),
-              (row['name'] ?? row['product'] ?? '').toString(),
-              n(row['quantity']).toString(),
-              (row['unit'] ?? '').toString(),
-              n(row['totalCost']).toString(),
-              n(row['unitCost']).toString(),
-              (row['productionId'] ?? row['invoiceId'] ?? '').toString(),
-            ];
-            return searchableValues.any((value) => value.toLowerCase().contains(query));
-          }).toList();
-          final productionQuantityByUnit = <String, double>{};
-          for (final row in productionRows) {
-            final unit = (row['unit'] ?? 'بدون وحدة').toString();
-            productionQuantityByUnit[unit] = (productionQuantityByUnit[unit] ?? 0) + n(row['quantity']);
-          }
-          final productionTotalCost = productionRows.fold<double>(0, (sum, row) => sum + n(row['totalCost']));
-          final productionRules = sortRulesFor('prod_');
-          if (productionRules.isNotEmpty) {
-            productionRows.sort((a, b) => compareByRules(productionRules, (key, raw) {
-              final row = raw as Map<String, dynamic>;
-              switch (key) {
-                case 'prod_date': return rowDate(row)?.millisecondsSinceEpoch ?? 0;
-                case 'prod_name': return (row['name'] ?? row['product'] ?? '').toString();
-                case 'prod_qty': return n(row['quantity']);
-                case 'prod_unit': return (row['unit'] ?? '').toString();
-                case 'prod_cost': return n(row['totalCost']);
-                default: return n(row['unitCost']);
-              }
-            }, a, b));
-          }
           final cashRows = _cashLedgerRows(start, end);
           final cashFilteredIncoming = cashRows.fold<double>(0, (sum, row) => sum + n(row['incoming']));
           final cashFilteredOutgoing = cashRows.fold<double>(0, (sum, row) => sum + n(row['outgoing']));
@@ -7448,8 +7140,7 @@ class _HomePageState extends State<HomePage> {
             ...lines.where((line) =>
               (id != 'cash' || (!line.contains(' — مقبوض: ') && !line.contains(' — مدفوع: ') && !line.startsWith('رصيد بداية الفترة:') && !line.startsWith('إجمالي المقبوضات') && !line.startsWith('إجمالي المدفوعات') && !line.startsWith('رصيد نهاية الفترة:'))) &&
               (id != 'inventory' || !line.contains(' — القيمة:')) &&
-              (id != 'production' || (!line.startsWith('تفاصيل عمليات التصنيع:') && !line.contains(' — الكمية:') && !line.startsWith('  مادة:'))) &&
-              (id != 'profit' || (!line.contains(' — كمية ') && !line.startsWith('  تغليف ')))
+              (id != 'profit' || !line.contains(' — كمية '))
             ),
             if (id == 'inventory') ...allInventoryRows.map((item) {
               final name=item['name'].toString(); final type=normalizeType(item['type']);
@@ -7467,10 +7158,6 @@ class _HomePageState extends State<HomePage> {
             if (id == 'profit') ...profitRows.map((entry) => '${entry.value['name']} — النوع: ${entry.value['type']} — الكمية المباعة: ${entry.value['quantity'].toStringAsFixed(2)} — إجمالي المبيعات: ${money(entry.value['sales'])} — متوسط تكلفة المادة للوحدة: ${money(entry.value['quantity'] > 0 ? entry.value['cost'] / entry.value['quantity'] : 0)} — تكلفة المواد: ${money(entry.value['cost'])} — الربح التقديري: ${money(entry.value['sales'] - entry.value['cost'])}'),
             if (id == 'profit') ...data['expenses']!.where((row) { final d = rowDate(row); if (d == null) return false; final day = dateOnly(d); return !day.isBefore(dateOnly(start)) && !day.isAfter(dateOnly(end)); }).map((row) => 'مصروف — ${rowDate(row)?.toIso8601String().substring(0, 10) ?? ''} — ${row['name'] ?? row['category'] ?? 'مصروف'} — ${money(n(row['amount']))} — ${row['note'] ?? ''}'),
             if (id == 'best') ...bestRows.asMap().entries.map((entry) => '${entry.key + 1} — ${entry.value.key} — الكمية المباعة: ${entry.value.value['quantity']!.toStringAsFixed(2)} — إجمالي المبيعات: ${money(entry.value.value['sales']!)}'),
-            if (id == 'production') ...productionRows.expand((row) => <String>[
-              '${rowDate(row)?.toIso8601String().substring(0, 10) ?? 'غير محدد'} — ${row['name'] ?? row['product'] ?? 'إنتاج'} — الكمية: ${n(row['quantity']).toStringAsFixed(2)} ${row['unit'] ?? ''} — تكلفة الإنتاج: ${money(n(row['totalCost']))} — تكلفة الوحدة: ${money(n(row['unitCost']))}',
-              if (row['consumed'] is List) ...((row['consumed'] as List).whereType<Map>().map((material) => '  مادة: ${material['name'] ?? ''} — كمية: ${n(material['quantity']).toStringAsFixed(3)} ${material['unit'] ?? ''} — تكلفة الوحدة: ${money(n(material['unitCost']))} — إجمالي التكلفة: ${money(n(material['totalCost']))}')),
-            ]),
           ];
           Future<void> chooseReportDate(bool isStart) async {
             final picked = await showDatePicker(
@@ -7526,19 +7213,19 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  if (const ['production', 'best'].contains(id))
+                  if (id == 'best')
                     const Padding(padding: EdgeInsets.symmetric(horizontal: 4, vertical: 3), child: Text('للفرز متعدد المستويات: اضغط عناوين الأعمدة بالترتيب الذي تريده؛ العمود الأول هو الأساسي، وما بعده معايير فرعية. اضغط العنوان مرة أخرى لعكس اتجاهه.', style: TextStyle(fontSize: 12, color: Colors.black54))),
-                  if (!const ['inventory', 'cash', 'profit'].contains(id) && reportSortRules.any((rule) => (rule['key'] as String).startsWith({'inventory':'inv_', 'cash':'cash_', 'profit':'profit_', 'production':'prod_', 'best':'best_'}[id] ?? '__none__'))) ...[
+                  if (!const ['inventory', 'cash', 'profit'].contains(id) && reportSortRules.any((rule) => (rule['key'] as String).startsWith({'inventory':'inv_', 'cash':'cash_', 'profit':'profit_', 'best':'best_'}[id] ?? '__none__'))) ...[
                     Card(child: Padding(padding: const EdgeInsets.all(9), child: Wrap(
                       spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         const Text('ترتيب حسب:'),
-                        ...reportSortRules.where((rule) => (rule['key'] as String).startsWith({'inventory':'inv_', 'cash':'cash_', 'profit':'profit_', 'production':'prod_', 'best':'best_'}[id] ?? '__none__')).toList().asMap().entries.map((entry) {
+                        ...reportSortRules.where((rule) => (rule['key'] as String).startsWith({'inventory':'inv_', 'cash':'cash_', 'profit':'profit_', 'best':'best_'}[id] ?? '__none__')).toList().asMap().entries.map((entry) {
                           final rule = entry.value; final key = rule['key'] as String;
-                          final label = key.replaceFirst(RegExp(r'^(inv_|cash_|profit_|prod_|best_)'), '').replaceAll('_', ' ');
+                          final label = key.replaceFirst(RegExp(r'^(inv_|cash_|profit_|best_)'), '').replaceAll('_', ' ');
                           return Chip(label: Text('${entry.key + 1}. $label ${rule['ascending'] == true ? '↑' : '↓'}'));
                         }),
-                        TextButton.icon(onPressed: () => refreshReport(() { reportSortRules.removeWhere((rule) => (rule['key'] as String).startsWith({'inventory':'inv_', 'cash':'cash_', 'profit':'profit_', 'production':'prod_', 'best':'best_'}[id] ?? '__none__')); reportSortKey = reportSortRules.isEmpty ? '' : reportSortRules.first['key'] as String; reportSortAscending = reportSortRules.isEmpty ? true : reportSortRules.first['ascending'] as bool; }), icon: const Icon(Icons.clear), label: const Text('مسح الترتيب')),
+                        TextButton.icon(onPressed: () => refreshReport(() { reportSortRules.removeWhere((rule) => (rule['key'] as String).startsWith({'inventory':'inv_', 'cash':'cash_', 'profit':'profit_', 'best':'best_'}[id] ?? '__none__')); reportSortKey = reportSortRules.isEmpty ? '' : reportSortRules.first['key'] as String; reportSortAscending = reportSortRules.isEmpty ? true : reportSortRules.first['ascending'] as bool; }), icon: const Icon(Icons.clear), label: const Text('مسح الترتيب')),
                       ],
                     ))),
                     const SizedBox(height: 6),
@@ -7569,7 +7256,7 @@ class _HomePageState extends State<HomePage> {
                         final quantity = stock(name, type);
                         final cost = unitCost(name, type);
                         final available = quantity > 0.000001;
-                        final typeLabel = type == 'مصنّع' ? 'مصنع' : type;
+                        final typeLabel = type;
                         return DataRow(cells: [
                           DataCell(Text('${entry.key + 1}')),
                           DataCell(Text(name), onTap: () => _showStockItemMovementHistory(name, type)),
@@ -7593,7 +7280,7 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(value: purchasePaymentFilter, decoration: const InputDecoration(labelText: 'طريقة الدفع', border: OutlineInputBorder(), isDense: true), items: const ['الكل', 'نقدي', 'آجل'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) { if (v != null) refreshReport(() => purchasePaymentFilter = v); }),
                     const SizedBox(height: 8),
-                    DropdownButtonFormField<String>(value: purchaseTypeFilter, decoration: const InputDecoration(labelText: 'تصفية حسب نوع المادة', border: OutlineInputBorder(), isDense: true), items: ['الكل', ...types].map((v) => DropdownMenuItem(value: v, child: Text(v == 'مصنّع' ? 'مصنع' : v))).toList(), onChanged: (v) { if (v != null) refreshReport(() => purchaseTypeFilter = v); }),
+                    DropdownButtonFormField<String>(value: purchaseTypeFilter, decoration: const InputDecoration(labelText: 'تصفية حسب نوع المادة', border: OutlineInputBorder(), isDense: true), items: ['الكل', ...types].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) { if (v != null) refreshReport(() => purchaseTypeFilter = v); }),
                     const SizedBox(height: 8),
                     if (purchaseRows.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('لا توجد مشتريات مطابقة.'))
                     else SingleChildScrollView(scrollDirection: Axis.horizontal, child: ResponsiveDataTable(
@@ -7691,7 +7378,7 @@ class _HomePageState extends State<HomePage> {
                       Text('إجمالي الربح التقديري: ${money(filteredEstimatedProfit)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
                       const SizedBox(height: 4),
                       Text('الفترة: ${start.toIso8601String().substring(0, 10)} إلى ${end.toIso8601String().substring(0, 10)}'),
-                      const Text('التغليف يعالج ضمن مصاريف التشغيل ولا يدخل في تكلفة المادة المباعة.', style: TextStyle(color: Colors.black54, fontSize: 12)),
+                      const Text('تُحتسب تكلفة الصنف وفق آخر تكلفة شراء مسجلة، وتُسجل المصاريف التشغيلية بشكل مستقل.', style: TextStyle(color: Colors.black54, fontSize: 12)),
                     ]))),
                     heading('المواد المباعة والربح التقديري', 'الربح لكل مادة خلال الفترة المحددة'),
                     searchableDropdownField(
@@ -7701,62 +7388,33 @@ class _HomePageState extends State<HomePage> {
                       onChanged: (value) => refreshReport(() => profitTypeFilter = value ?? 'الكل'),
                     ),
                     const SizedBox(height: 8),
-                    if (profitRows.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('لا توجد مواد مباعة مطابقة للتصفية خلال الفترة المحددة.'))
+                    TextField(
+                      decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'بحث عن مادة مباعة', border: OutlineInputBorder(), isDense: true),
+                      onChanged: (value) => refreshReport(() => profitSearch = value),
+                    ),
+                    const SizedBox(height: 8),
+                    if (profitRows.where((entry) => '${entry.value['name']} ${entry.value['type']}'.toLowerCase().contains(profitSearch.trim().toLowerCase())).isEmpty)
+                      const Padding(padding: EdgeInsets.all(16), child: Text('لا توجد مواد مباعة مطابقة للبحث والتصفية خلال الفترة المحددة.'))
                     else SingleChildScrollView(scrollDirection: Axis.horizontal, child: ResponsiveDataTable(
-                      sortColumnIndex: reportSortKey.startsWith('profit_') ? const ['profit_name','profit_type','profit_qty','profit_sales','profit_unitcost','profit_cost'].indexOf(reportSortKey) : null,
+                      sortColumnIndex: reportSortKey.startsWith('profit_') ? const ['profit_name','profit_type','profit_qty','profit_sales','profit_cost','profit_estimated'].indexOf(reportSortKey) : null,
                       sortAscending: reportSortAscending,
                       columns: [
                         DataColumn(label: const Text('اسم المادة'), onSort: (_,__) => changeReportSort('profit_name')),
                         DataColumn(label: const Text('نوع المادة'), onSort: (_,__) => changeReportSort('profit_type')),
                         DataColumn(label: const Text('الكمية المباعة'), onSort: (_,__) => changeReportSort('profit_qty')),
-                        DataColumn(label: const Text('الربح التقديري'), onSort: (_,__) => changeReportSort('profit_sales')),
+                        DataColumn(label: const Text('إجمالي المبيعات'), onSort: (_,__) => changeReportSort('profit_sales')),
+                        DataColumn(label: const Text('تكلفة المواد'), onSort: (_,__) => changeReportSort('profit_cost')),
+                        DataColumn(label: const Text('الربح التقديري'), onSort: (_,__) => changeReportSort('profit_estimated')),
                       ],
-                      rows: profitRows.map((entry) => DataRow(cells: [
+                      rows: profitRows.where((entry) => '${entry.value['name']} ${entry.value['type']}'.toLowerCase().contains(profitSearch.trim().toLowerCase())).map((entry) => DataRow(cells: [
                         DataCell(Text(entry.value['name'].toString())),
                         DataCell(Text(entry.value['type'].toString())),
                         DataCell(Text((entry.value['quantity'] as double).toStringAsFixed(2))),
+                        DataCell(Text(money(entry.value['sales'] as double))),
+                        DataCell(Text(money(entry.value['cost'] as double))),
                         DataCell(Text(money((entry.value['sales'] as double) - (entry.value['cost'] as double)))),
                       ])).toList(),
                     )),
-                  ] else if (id == 'production') ...[
-                    Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Text('عدد عمليات التصنيع: ${productionRows.length}'),
-                      Text('إجمالي تكلفة الإنتاج: ${money(productionTotalCost)}'),
-                      const SizedBox(height: 6),
-                      const Text('إجمالي كميات الإنتاج حسب الوحدة:', style: TextStyle(fontWeight: FontWeight.bold)),
-                      if (productionQuantityByUnit.isEmpty) const Text('لا توجد عمليات تصنيع خلال الفترة.'),
-                      ...productionQuantityByUnit.entries.map((entry) => Text('${entry.value.toStringAsFixed(2)} ${entry.key}')),
-                    ]))),
-                    Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: TextField(
-                      decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'بحث في أعمدة تقرير الإنتاج (التاريخ، المنتج، الكمية، الوحدة، التكلفة، رقم السند)', border: OutlineInputBorder(), isDense: true),
-                      onChanged: (value) => refreshReport(() => productionSearch = value),
-                    )),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: ResponsiveDataTable(
-                        sortColumnIndex: reportSortKey.startsWith('prod_') ? const ['prod_date','prod_name','prod_qty','prod_unit','prod_cost','prod_unitcost'].indexOf(reportSortKey) : null,
-                        sortAscending: reportSortAscending,
-                        columns: [
-                          DataColumn(label: const Text('التاريخ'), onSort: (_,__) => changeReportSort('prod_date')),
-                          DataColumn(label: const Text('المنتج'), onSort: (_,__) => changeReportSort('prod_name')),
-                          DataColumn(label: const Text('كمية الإنتاج'), onSort: (_,__) => changeReportSort('prod_qty')),
-                          DataColumn(label: const Text('الوحدة'), onSort: (_,__) => changeReportSort('prod_unit')),
-                          DataColumn(label: const Text('تكلفة الإنتاج'), onSort: (_,__) => changeReportSort('prod_cost')),
-                          DataColumn(label: const Text('تكلفة الوحدة'), onSort: (_,__) => changeReportSort('prod_unitcost')),
-                        ],
-                        rows: productionRows.map((row) => DataRow(onSelectChanged: (_) => _showProductionDetails(row), cells: [
-                          DataCell(Text(rowDate(row)?.toIso8601String().substring(0, 10) ?? '')),
-                          DataCell(Text((row['name'] ?? row['product'] ?? '').toString())),
-                          DataCell(Text(n(row['quantity']).toStringAsFixed(2))),
-                          DataCell(Text((row['unit'] ?? '').toString())),
-                          DataCell(Text(money(n(row['totalCost'])))),
-                          DataCell(Text(money(n(row['unitCost'])))),
-                        ])).toList(),
-                      ),
-                    ),
-                    const Divider(),
-                    heading('تفاصيل عمليات التصنيع', 'تعرض التفاصيل المطابقة للفترة والبحث الحاليين'),
-                    ...reportOutputLines.where((line) => line.contains(' — الكمية:') || line.startsWith('  مادة:')).map((line) => Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text(line, textDirection: TextDirection.rtl))),
                   ] else if (id == 'best') ...[
                     Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -7812,7 +7470,7 @@ class _HomePageState extends State<HomePage> {
         ...stockItems.map((item) {
           final name = item['name'].toString();
           final type = normalizeType(item['type']);
-          final baseUnit = item['unit']?.toString() ?? 'كغ';
+          final baseUnit = item['unit']?.toString() ?? defaultUnit;
           final definition = findItem(name, type);
           final options = itemUnits(definition);
           if (options.isEmpty) options.add({'name': baseUnit, 'factor': 1.0});
@@ -7884,8 +7542,8 @@ class _HomePageState extends State<HomePage> {
         profitLossBreakdown(weekStart, todayDate, 'الأسبوع'),
         profitLossBreakdown(monthStart, monthEnd, 'الشهر'),
 
-        heading('قيمة المخزون الحالي', 'تقدير حسب آخر سعر شراء وآخر تكلفة تصنيع'),
-        ...['خام', 'جاهز', 'مصنّع', 'تغليف'].map((type) {
+        heading('قيمة المخزون الحالي', 'تقدير حسب آخر سعر شراء'),
+        ...types.map((type) {
           double value = 0;
           for (final item in stockItems.where((e) => e['type'] == type)) {
             value += stock(item['name'].toString(), type) *
@@ -7936,7 +7594,6 @@ class _HomePageState extends State<HomePage> {
       ('purchases','تقرير المشتريات والمصاريف',Icons.receipt_long),
       ('capital','تقرير رأس المال',Icons.account_balance),
       ('cash','تقرير حركة الصندوق',Icons.wallet),
-      ('production','تقرير الإنتاج',Icons.precision_manufacturing),
       ('profit','تقرير الأرباح والخسائر',Icons.trending_up),
       ('best','الأصناف الأكثر مبيعاً',Icons.star),
     ];
@@ -7961,7 +7618,7 @@ class _HomePageState extends State<HomePage> {
           child: ListTile(
             leading: const Icon(Icons.file_upload_outlined),
             title: const Text('تصدير نسخة احتياطية'),
-            subtitle: const Text('حفظ جميع البيانات في ملف JSON'),
+            subtitle: const Text('نسخة شاملة للسجلات والإعدادات وحسابات المستخدمين مع التحقق من سلامة الملف'),
             onTap: backupData,
           ),
         ),
@@ -7976,7 +7633,7 @@ class _HomePageState extends State<HomePage> {
         const Padding(
           padding: EdgeInsets.all(16),
           child: Text(
-            'احتفظ بنسخة خارج الهاتف بشكل دوري. البيانات محفوظة محلياً ولا تتم مزامنتها تلقائياً مع GitHub.',
+            'تتضمن النسخة السجلات والإعدادات وحسابات المستخدمين. لا تتضمن ترخيص الجهاز أو تاريخ التجربة؛ فهما مرتبطان بالجهاز. احتفظ بنسخة خارج الهاتف بشكل دوري.',
             style: TextStyle(color: Colors.grey),
           ),
         ),
@@ -7985,6 +7642,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> editUnitsSetting() async {
+    if (!hasPagePermission(16)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final current = units.join('، ');
     final value = await form(
       title: 'تخصيص وحدات القياس',
@@ -8020,6 +7678,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> editTypesSetting() async {
+    if (!hasPagePermission(16)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final value = await form(
       title: 'تخصيص تصنيفات الأصناف',
       fields: [
@@ -8038,35 +7697,34 @@ class _HomePageState extends State<HomePage> {
         .where((e) => e.isNotEmpty)
         .toSet()
         .toList();
-    const requiredTypes = ['خام', 'جاهز', 'مصنّع', 'تغليف'];
-    for (final requiredType in requiredTypes) {
-      if (!parsed.contains(requiredType)) parsed.add(requiredType);
-    }
+    if (parsed.isEmpty) parsed.add('عام');
 
     setState(() => settings['types'] = parsed);
     await saveData();
-    msg('تم حفظ التصنيفات. التصنيفات الأساسية لا يمكن حذفها لضمان سلامة الحسابات.');
+    msg('تم حفظ تصنيفات الأصناف المخصصة.');
   }
 
   Future<void> editStoreDetails() async {
+    if (!hasPagePermission(16)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final value = await form(
-      title: 'تعديل بيانات المتجر',
+      title: 'تعديل بيانات النشاط التجاري',
       fields: [
-        FormInput('storeName', 'اسم المحل', initial: (settings['storeName'] ?? 'حلويات عمار').toString()),
+        FormInput('storeName', 'اسم النشاط التجاري', initial: (settings['storeName'] ?? 'اسم النشاط التجاري').toString()),
         FormInput('storePhone', 'رقم الهاتف', initial: (settings['storePhone'] ?? '').toString(), required: false),
-        FormInput('storeAddress', 'عنوان المحل', initial: (settings['storeAddress'] ?? '').toString(), required: false),
+        FormInput('storeAddress', 'عنوان النشاط التجاري', initial: (settings['storeAddress'] ?? '').toString(), required: false),
       ],
     );
     if (value == null) return;
-    settings['storeName'] = value['storeName']!.trim().isEmpty ? 'حلويات عمار' : value['storeName']!.trim();
+    settings['storeName'] = value['storeName']!.trim().isEmpty ? 'اسم النشاط التجاري' : value['storeName']!.trim();
     settings['storePhone'] = value['storePhone']!.trim();
     settings['storeAddress'] = value['storeAddress']!.trim();
     await saveData();
     if (mounted) setState(() {});
-    msg('تم حفظ بيانات المتجر');
+    msg('تم حفظ بيانات النشاط التجاري');
   }
 
   Future<void> editReportPrintSettings() async {
+    if (!hasPagePermission(16)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     const colors = <String, String>{
       'أسود': '#222222',
       'رمادي': '#666666',
@@ -8081,7 +7739,7 @@ class _HomePageState extends State<HomePage> {
     }
 
     final header = currentConfig('reportPrintHeader', {
-      'content': '{اسم المحل}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}',
+      'content': '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}',
       'fontSize': 9.0,
       'lineSpacing': 3.0,
       'alignment': 'وسط',
@@ -8095,7 +7753,7 @@ class _HomePageState extends State<HomePage> {
       'color': '#666666',
     });
     final invoiceEnding = currentConfig('invoicePrintEnding', {
-      'content': 'شكراً لثقتكم بـ{اسم المحل}',
+      'content': 'شكراً لثقتكم بـ{اسم النشاط التجاري}',
       'fontSize': 12.0,
       'lineSpacing': 2.0,
       'alignment': 'وسط',
@@ -8129,7 +7787,7 @@ class _HomePageState extends State<HomePage> {
         ? invoiceA4Style['color'].toString() : '#222222';
 
     String previewText(String value) => value
-        .replaceAll('{اسم المحل}', (settings['storeName'] ?? 'حلويات عمار').toString())
+        .replaceAll('{اسم النشاط التجاري}', (settings['storeName'] ?? 'اسم النشاط التجاري').toString())
         .replaceAll('{الهاتف}', (settings['storePhone'] ?? '').toString())
         .replaceAll('{العنوان}', (settings['storeAddress'] ?? '').toString())
         .replaceAll('{عنوان التقرير}', 'تقرير المبيعات')
@@ -8169,7 +7827,7 @@ class _HomePageState extends State<HomePage> {
                 children: [
                   const Text('رأس التقرير', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   const SizedBox(height: 8),
-                  TextField(controller: headerController, onChanged: (_) => refresh(() {}), minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'محتوى الرأس', helperText: 'يمكنك استخدام: {اسم المحل}، {الهاتف}، {العنوان}، {عنوان التقرير}، {الفترة}، {تاريخ الطباعة}', border: OutlineInputBorder())),
+                  TextField(controller: headerController, onChanged: (_) => refresh(() {}), minLines: 2, maxLines: 4, decoration: const InputDecoration(labelText: 'محتوى الرأس', helperText: 'يمكنك استخدام: {اسم النشاط التجاري}، {الهاتف}، {العنوان}، {عنوان التقرير}، {الفترة}، {تاريخ الطباعة}', border: OutlineInputBorder())),
                   const SizedBox(height: 10),
                   Row(children: [const Text('حجم الخط'), const Spacer(), Text('${headerSize.toStringAsFixed(0)}')]),
                   Slider(value: headerSize.clamp(8.0, 24.0).toDouble(), min: 8, max: 24, divisions: 16, onChanged: (v) => refresh(() => headerSize = v)),
@@ -8181,7 +7839,7 @@ class _HomePageState extends State<HomePage> {
                   const Divider(height: 28),
                   const Text('تذييل التقرير', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   const SizedBox(height: 8),
-                  TextField(controller: footerController, onChanged: (_) => refresh(() {}), minLines: 1, maxLines: 4, decoration: const InputDecoration(labelText: 'محتوى التذييل', helperText: 'يمكنك استخدام: {اسم المحل}، {عنوان التقرير}، {تاريخ الطباعة}، {صفحة}، {عدد الصفحات}', border: OutlineInputBorder())),
+                  TextField(controller: footerController, onChanged: (_) => refresh(() {}), minLines: 1, maxLines: 4, decoration: const InputDecoration(labelText: 'محتوى التذييل', helperText: 'يمكنك استخدام: {اسم النشاط التجاري}، {عنوان التقرير}، {تاريخ الطباعة}، {صفحة}، {عدد الصفحات}', border: OutlineInputBorder())),
                   const SizedBox(height: 10),
                   Row(children: [const Text('حجم الخط'), const Spacer(), Text('${footerSize.toStringAsFixed(0)}')]),
                   Slider(value: footerSize.clamp(8.0, 24.0).toDouble(), min: 8, max: 24, divisions: 16, onChanged: (v) => refresh(() => footerSize = v)),
@@ -8226,7 +7884,7 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(height: 16),
                   const Text('نهاية الفاتورة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   const SizedBox(height: 8),
-                  TextField(controller: invoiceEndingController, onChanged: (_) => refresh(() {}), minLines: 1, maxLines: 4, decoration: const InputDecoration(labelText: 'عبارة نهاية الفاتورة', helperText: 'مثال: شكراً لثقتكم بـ{اسم المحل} — يمكنك استخدام {اسم المحل} و{الهاتف} و{العنوان}', border: OutlineInputBorder())),
+                  TextField(controller: invoiceEndingController, onChanged: (_) => refresh(() {}), minLines: 1, maxLines: 4, decoration: const InputDecoration(labelText: 'عبارة نهاية الفاتورة', helperText: 'مثال: شكراً لثقتكم بـ{اسم النشاط التجاري} — يمكنك استخدام {اسم النشاط التجاري} و{الهاتف} و{العنوان}', border: OutlineInputBorder())),
                   const SizedBox(height: 10),
                   Row(children: [const Text('حجم الخط'), const Spacer(), Text('${invoiceEndingSize.toStringAsFixed(0)}')]),
                   Slider(value: invoiceEndingSize.clamp(8.0, 24.0).toDouble(), min: 8, max: 24, divisions: 16, onChanged: (v) => refresh(() => invoiceEndingSize = v)),
@@ -8291,13 +7949,14 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> editGeneralSettings() async {
+    if (!hasPagePermission(16)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final value = await form(
       title: 'الإعدادات العامة',
       fields: [
         FormInput(
           'currencySymbol',
           'رمز العملة',
-          initial: settings['currencySymbol']?.toString() ?? 'ل.س',
+          initial: settings['currencySymbol']?.toString() ?? '',
         ),
         FormInput(
           'decimalDigits',
@@ -8319,10 +7978,7 @@ class _HomePageState extends State<HomePage> {
 
     final digits = int.tryParse(value['decimalDigits'] ?? '') ?? 2;
     setState(() {
-      settings['currencySymbol'] =
-          (value['currencySymbol'] ?? '').trim().isEmpty
-              ? 'ل.س'
-              : value['currencySymbol']!.trim();
+      settings['currencySymbol'] = (value['currencySymbol'] ?? '').trim();
       settings['decimalDigits'] = digits.clamp(0, 4).toInt();
       settings['defaultUnit'] = value['defaultUnit'] ?? units.first;
     });
@@ -8331,6 +7987,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> clearAllData() async {
+    if (authenticatedRole.value != 'manager') { msg('تصفير البيانات متاح للمدير فقط'); return; }
     final savedPassword = settings['cashPassword']?.toString() ?? '';
     if (savedPassword.isEmpty) {
       msg('يجب تعيين كلمة مرور الصندوق من الإعدادات أولاً قبل تصفير البيانات');
@@ -8347,7 +8004,7 @@ class _HomePageState extends State<HomePage> {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: const Text('تحذير: حذف كافة البيانات'),
-        content: const Text('سيتم حذف جميع الفواتير والمخزون والوصفات والإنتاج والمبيعات والمشتريات والعملاء والموردين والديون وحركات الصندوق والمصاريف والتقارير والإعدادات. لا يمكن التراجع عن العملية. تأكد من إنشاء نسخة احتياطية قبل المتابعة.'),
+        content: const Text('سيتم حذف جميع السجلات المحاسبية والأصناف والعملاء والموردين والديون وحركات الصندوق والمصاريف والإعدادات. لا يمكن التراجع عن العملية.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
           FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(ctx, true), child: const Text('تأكيد حذف الكل')),
@@ -8356,19 +8013,21 @@ class _HomePageState extends State<HomePage> {
     );
     if (confirmed != true) return;
     final prefs = await SharedPreferences.getInstance();
+    final trialStartedAt = prefs.getString(_trialStartedAtKey);
+    final accounts = prefs.getStringList(_accountsStorageKey);
+    // هوية الجهاز تخص تثبيت التطبيق، وليست بيانات النشاط؛ نحافظ عليها
+    // حتى لا يتغير مصدر العمليات المعلقة أو هوية الجهاز بعد تصفير الدفاتر.
+    final syncDeviceId = prefs.getString('sync_device_id');
+    const blankWorkspaceKey = 'business_accounting_blank_workspace_v1';
     await prefs.clear();
+    if (trialStartedAt != null) await prefs.setString(_trialStartedAtKey, trialStartedAt);
+    if (accounts != null) await prefs.setStringList(_accountsStorageKey, accounts);
+    if (syncDeviceId != null && syncDeviceId.isNotEmpty) {
+      await prefs.setString('sync_device_id', syncDeviceId);
+    }
+    await prefs.setBool(blankWorkspaceKey, true);
     setState(() {
       for (final key in data.keys) { data[key] = <Map<String, dynamic>>[]; }
-      data['items']!.add({
-        'name': 'كيك خام',
-        'type': 'مصنّع',
-        'unit': 'سم²',
-        'units': <Map<String, dynamic>>[],
-        'purchasePrice': 0.0,
-        'salePrice': 0.0,
-        'isRawCake': true,
-        'date': today(),
-      });
       settings = defaultSettings();
       tabHistory.clear();
       tab = 0;
@@ -8378,6 +8037,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> editDisplaySettings() async {
+    if (!hasPagePermission(16)) { msg('ليس لديك صلاحية لتنفيذ هذه العملية'); return; }
     final current = <String, dynamic>{
       ...defaultDisplaySettings(),
       if (settings['displaySettings'] is Map)
@@ -8636,6 +8296,14 @@ class _HomePageState extends State<HomePage> {
         heading('الإعدادات', 'إعدادات التطبيق مع الحفاظ على السجلات المحاسبية'),
         Card(
           margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: Column(children: [
+            const ListTile(leading: Icon(Icons.security), title: Text('الحماية وتسجيل الدخول'), subtitle: Text('قفل تلقائي بعد 5 دقائق من عدم الاستخدام')),
+            if (authenticatedRole.value == 'manager') ListTile(leading: const Icon(Icons.manage_accounts), title: const Text('إدارة حسابات الموظفين'), subtitle: const Text('إضافة الموظفين وتغيير كلمات مرورهم من حساب المدير فقط'), onTap: () => showDialog(context: context, builder: (_) => const UserManagementDialog())),
+            ListTile(leading: const Icon(Icons.lock), title: const Text('قفل التطبيق الآن'), onTap: () => authLockSignal.value++),
+          ]),
+        ),
+        Card(
+          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           child: ListTile(
             leading: const Icon(Icons.palette_outlined),
             title: const Text('إعدادات العرض'),
@@ -8654,8 +8322,8 @@ class _HomePageState extends State<HomePage> {
                 subtitle: Text('العملة، الخانات العشرية، والوحدة الافتراضية'),
               ),
               ListTile(
-                title: const Text('تعديل بيانات المتجر'),
-                subtitle: Text('${settings['storeName'] ?? 'حلويات عمار'} • ${settings['storePhone'] ?? ''}'),
+                title: const Text('تعديل بيانات النشاط التجاري'),
+                subtitle: Text('${settings['storeName'] ?? 'اسم النشاط التجاري'} • ${settings['storePhone'] ?? ''}'),
                 trailing: const Icon(Icons.storefront),
                 onTap: editStoreDetails,
               ),
@@ -8735,32 +8403,6 @@ class _HomePageState extends State<HomePage> {
           child: Column(
             children: [
               const ListTile(
-                leading: Icon(Icons.inventory_2),
-                title: Text('إعدادات المخزون والتصنيع'),
-                subtitle: Text('الوحدات والتصنيفات وكميات الوصفات'),
-              ),
-              const ListTile(
-                title: Text('التصنيفات الأساسية'),
-                subtitle: Text('خام • جاهز • مصنّع • تغليف'),
-              ),
-              ListTile(
-                title: const Text('تخصيص التصنيفات وإضافة تصنيف جديد'),
-                subtitle: Text(types.join(' • ')),
-                trailing: const Icon(Icons.edit),
-                onTap: editTypesSetting,
-              ),
-              const ListTile(
-                title: Text('كمية التصنيع الافتراضية'),
-                subtitle: Text('تُجلب من كمية الناتج المحددة داخل الوصفة، ويمكن تعديلها لكل دفعة.'),
-              ),
-            ],
-          ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: Column(
-            children: [
-              const ListTile(
                 leading: Icon(Icons.account_balance),
                 title: Text('إعدادات الحسابات'),
                 subtitle: Text('تُطبق العملة وطريقة الدفع الافتراضية على الإدخالات الجديدة والعرض فقط.'),
@@ -8779,7 +8421,7 @@ class _HomePageState extends State<HomePage> {
           child: ListTile(
             leading: Icon(Icons.info_outline),
             title: Text('حول التطبيق'),
-            subtitle: Text('محاسبة حلويات عمار • تخزين محلي على هذا الجهاز'),
+            subtitle: Text('النظام المحاسبي العام • تخزين محلي على هذا الجهاز'),
           ),
         ),
         Card(
@@ -8828,7 +8470,7 @@ class _HomePageState extends State<HomePage> {
       case 1:
         return recordsPage(
           title: 'المشتريات',
-          subtitle: 'فواتير المواد الخام والبضائع الجاهزة والتغليف',
+          subtitle: 'فواتير مشتريات الأصناف والمواد',
           keyName: 'purchases',
           fields: const [
             'type', 'quantity', 'unit', 'price',
@@ -8841,27 +8483,9 @@ class _HomePageState extends State<HomePage> {
         return inventoryPage();
 
       case 3:
-        return recordsPage(
-          title: 'الوصفات',
-          subtitle: 'الوصفات ومكوناتها وكميات الناتج المرجعية',
-          keyName: 'recipes',
-          fields: const ['baseOutput', 'unit', 'date'],
-          onAdd: addRecipe,
-        );
-
       case 4:
-        return recordsPage(
-          title: 'التصنيع',
-          subtitle: 'دفعات الإنتاج واستهلاك المواد وتكلفة الدفعة',
-          keyName: 'productions',
-          fields: const [
-            'quantity', 'unit', 'totalCost', 'unitCost', 'note', 'date'
-          ],
-          onAdd: addProduction,
-        );
-
       case 5:
-        return finishedGoodsPage();
+        return const SizedBox.shrink();
 
       case 6:
         return recordsPage(
@@ -8905,7 +8529,7 @@ class _HomePageState extends State<HomePage> {
       case 14:
         return recordsPage(
           title: 'الأصناف',
-          subtitle: 'الأسعار الافتراضية والوحدات والتصنيفات',
+          subtitle: 'بيانات الأصناف والوحدات والتصنيفات',
           keyName: 'items',
           fields: const [
             'type', 'unit', 'purchasePrice', 'salePrice'
@@ -8928,6 +8552,14 @@ class _HomePageState extends State<HomePage> {
   }
 
   void changeTab(int index, {bool keepPrevious = false}) {
+    if (retiredLegacyPages.contains(index)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('هذه الصفحة غير متاحة في النظام العام.')));
+      return;
+    }
+    if (!hasPagePermission(index)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ليس لديك صلاحية لفتح هذه الصفحة.')));
+      return;
+    }
     if (index == tab) return;
     if (keepPrevious) {
       tabHistory.add(tab);
@@ -9019,11 +8651,11 @@ class _HomePageState extends State<HomePage> {
                 child: const Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.cake,
+                    Icon(Icons.account_balance,
                         color: Color(0xFFD8BC7B), size: 38),
                     SizedBox(height: 10),
                     Text(
-                      'حلويات عمار',
+                      (settings['storeName'] ?? 'النشاط التجاري').toString(),
                       style: TextStyle(
                         color: Color(0xFFD8BC7B),
                         fontSize: 22,
@@ -9031,7 +8663,7 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                     Text(
-                      'إدارة المحل والمحاسبة',
+                      'إدارة النشاط التجاري والمحاسبة',
                       style: TextStyle(color: Colors.white70),
                     ),
                   ],
@@ -9040,9 +8672,9 @@ class _HomePageState extends State<HomePage> {
               Expanded(
                 child: ListView.builder(
                   // ترتيب العرض الجانبي مستقل عن أرقام الصفحات حتى لا تتأثر مسارات التنقل.
-                  itemCount: drawerPageOrder.length,
+                  itemCount: drawerPageOrder.where(hasPagePermission).length,
                   itemBuilder: (context, index) {
-                    final pageIndex = drawerPageOrder[index];
+                    final pageIndex = drawerPageOrder.where(hasPagePermission).elementAt(index);
                     return ListTile(
                       selected: tab == pageIndex,
                       leading: Icon(pageIcons[pageIndex]),
@@ -9056,7 +8688,7 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       ) : null,
-      body: buildPage(),
+      body: hasPagePermission(tab) ? buildPage() : const Center(child: Text('ليس لديك صلاحية لفتح هذه الصفحة.')),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab == 1
             ? 1
