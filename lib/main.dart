@@ -15,6 +15,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'bluetooth_sync_service.dart';
+import 'bluetooth_sync_page.dart';
+import 'bluetooth_sync_admin_pages.dart';
 
 
 Map<String, dynamic> defaultDisplaySettings() => {
@@ -478,7 +481,7 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
           leading: Icon(u['role'] == 'manager' ? Icons.admin_panel_settings : Icons.person),
           title: Text(u['username']?.toString() ?? ''),
           subtitle: Text('${u['role'] == 'manager' ? 'مدير' : 'موظف'} • ${u['active'] == false ? 'معطّل' : 'نشط'}'),
-          trailing: u['role'] == 'manager' ? null : Wrap(mainAxisSize: MainAxisSize.min, children: [
+          trailing: u['role'] == 'manager' ? null : Wrap(children: [
             IconButton(tooltip: 'الصلاحيات', icon: const Icon(Icons.tune), onPressed: () => _editPermissions(i)),
             IconButton(tooltip: 'تغيير كلمة المرور', icon: const Icon(Icons.password), onPressed: () => _changePassword(i)),
             IconButton(tooltip: u['active'] == false ? 'تفعيل الحساب' : 'تعطيل الحساب', icon: Icon(u['active'] == false ? Icons.person_off : Icons.person), onPressed: () => _toggleActive(i)),
@@ -628,6 +631,16 @@ class _HomePageState extends State<HomePage> {
   bool loading = true;
   OverlayEntry? _messageOverlay;
   Timer? _messageTimer;
+  final BluetoothSyncService _bluetoothSync = BluetoothSyncService();
+  StreamSubscription<BluetoothSyncEvent>? _bluetoothEventsSubscription;
+  final Set<String> _approvalDialogsOpen = {};
+  final Set<String> _syncSendInProgress = {};
+  final Map<String, Future<void>> _syncMessageChains = {};
+  Timer? _syncRetryTimer;
+  final Map<String, String> _authorizedSyncConnections = {};
+  final Map<String, Map<String, List<Map<String, dynamic>>>> _incomingSnapshots = {};
+  final Map<String, String> _incomingSnapshotDigests = {};
+  final Map<String, List<String>> _incomingSnapshotCoveredOperations = {};
 
   final Map<String, List<Map<String, dynamic>>> data = {
     'purchases': [],
@@ -645,6 +658,8 @@ class _HomePageState extends State<HomePage> {
     'auditLog': [],
     // طابور مستقل للعمليات التي ستُرسل لاحقاً إلى جهاز المدير.
     'syncOutbox': [],
+    'syncProcessed': [],
+    'syncConflicts': [],
   };
 
   // إعدادات مستقلة عن سجلات المحاسبة للحفاظ على توافق البيانات القديمة.
@@ -803,15 +818,40 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    _bluetoothEventsSubscription = _bluetoothSync.events.listen(_handleBluetoothSyncEvent);
+    if (authenticatedRole.value != 'manager') {
+      _bluetoothSync.resumeAutoReconnect();
+    } else {
+      _restoreManagerBluetoothServer();
+    }
+    _syncRetryTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      for (final connectionId in _authorizedSyncConnections.keys.toList()) {
+        _sendPendingSyncOperations(connectionId);
+      }
+    });
     loadData();
   }
 
   @override
   void dispose() {
     _messageTimer?.cancel();
+    _syncRetryTimer?.cancel();
     _messageOverlay?.remove();
     _messageOverlay = null;
+    _bluetoothEventsSubscription?.cancel();
+    _bluetoothSync.dispose();
     super.dispose();
+  }
+
+  Future<void> _restoreManagerBluetoothServer() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || prefs.getBool('bluetooth_manager_server_enabled') != true) return;
+    try {
+      await _bluetoothSync.startListening();
+      await _bluetoothSync.makeDiscoverable();
+    } catch (error) {
+      msg('تعذر استعادة استقبال البلوتوث بعد تسجيل الدخول: $error');
+    }
   }
 
   String today() => DateTime.now().toIso8601String().substring(0, 10);
@@ -1069,6 +1109,30 @@ class _HomePageState extends State<HomePage> {
       } catch (_) {}
     }
 
+    // Recover an interrupted first-pair snapshot before normal startup mutations.
+    final pendingSnapshotRollback = prefs.getString('bluetooth_snapshot_rollback');
+    if (pendingSnapshotRollback != null) {
+      if (prefs.getBool('bluetooth_initial_snapshot_complete') == true) {
+        // The snapshot was committed; only cleanup was interrupted.
+        await prefs.remove('bluetooth_snapshot_rollback');
+      } else {
+        var recovered = false;
+        try {
+          final rollback = Map<String, dynamic>.from(jsonDecode(pendingSnapshotRollback) as Map);
+          for (final section in [..._syncableSections, 'syncOutbox']) {
+            final rows = rollback[section];
+            if (rows is! List) throw StateError('Invalid snapshot rollback section: $section');
+            data[section] = rows.whereType<Map>().map((row) => Map<String, dynamic>.from(row)).toList();
+            await prefs.setString(section, jsonEncode(data[section]));
+          }
+          recovered = true;
+        } catch (_) {
+          // Keep the rollback marker if recovery itself fails; never mark bootstrap complete.
+        }
+        if (recovered) await prefs.remove('bluetooth_snapshot_rollback');
+      }
+    }
+
     // مساحة العمل تبدأ بلا أصناف أو معاملات أو سجلات نشاط قديمة.
 
     // إعادة ترقيم جميع فواتير المبيعات والمشتريات مرة واحدة عند تحميل البيانات،
@@ -1189,6 +1253,532 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  static const Set<String> _syncableSections = {
+    'purchases', 'sales', 'expenses', 'debts', 'debtPayments',
+    'cashMovements', 'capitalSnapshots', 'customers', 'suppliers',
+    'items', 'stockIssues', 'stockAdjustments',
+  };
+
+  String _syncRecordIdentity(Map<String, dynamic> row) {
+    for (final key in ['id', 'invoiceId', 'expenseId', 'issueId', 'adjustmentId', 'paymentId']) {
+      final value = row[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return '';
+  }
+
+  Future<void> _handleBluetoothSyncEvent(BluetoothSyncEvent event) async {
+    if (!mounted) return;
+    if (event.type == 'connected' && event.connectionId != null) {
+      try {
+        final deviceId = await _syncDeviceId();
+        const secureStorage = FlutterSecureStorage();
+        final pairingToken = await secureStorage.read(key: 'bluetooth_manager_pairing_token');
+        final prefs = await SharedPreferences.getInstance();
+        await _bluetoothSync.send(event.connectionId!, {
+          'type': 'hello', 'protocol': 1, 'deviceId': deviceId,
+          'role': authenticatedRole.value, 'user': authenticatedUsername.value,
+          'snapshotComplete': prefs.getBool('bluetooth_initial_snapshot_complete') == true,
+          if (pairingToken != null) 'pairingToken': pairingToken,
+        });
+      } catch (error) {
+        msg('تعذر بدء المزامنة: $error');
+      }
+    } else if (event.type == 'disconnected' && event.connectionId != null) {
+      _authorizedSyncConnections.remove(event.connectionId);
+      _incomingSnapshots.remove(event.connectionId);
+      _incomingSnapshotDigests.remove(event.connectionId);
+      _incomingSnapshotCoveredOperations.remove(event.connectionId);
+      _syncMessageChains.remove(event.connectionId);
+    } else if (event.type == 'message' && event.connectionId != null && event.payload != null) {
+      final connectionId = event.connectionId!;
+      final previous = _syncMessageChains[connectionId] ?? Future<void>.value();
+      final next = previous.then((_) async {
+        try {
+          await _processBluetoothSyncMessage(connectionId, event.payload!);
+        } catch (error) {
+          msg('تعذر معالجة بيانات المزامنة: $error');
+        }
+      });
+      _syncMessageChains[connectionId] = next;
+      await next;
+    } else if (event.type == 'error') {
+      msg(event.messageText ?? 'حدث خطأ في اتصال البلوتوث');
+    }
+  }
+
+  Future<void> _authorizeSyncDevice(String connectionId, String remoteId, Map<String, dynamic> hello) async {
+    final prefs = await SharedPreferences.getInstance();
+    const secureStorage = FlutterSecureStorage();
+    final trusted = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+    final storedToken = await secureStorage.read(key: 'bluetooth_trusted_device_$remoteId');
+    if (hello['role']?.toString() != 'employee') {
+      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'employeeRoleRequired'});
+      return;
+    }
+    if (trusted.contains(remoteId)) {
+      if (storedToken != null && storedToken.isNotEmpty && storedToken == hello['pairingToken']) {
+        _authorizedSyncConnections[connectionId] = remoteId;
+        await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': storedToken, 'forceSnapshot': false});
+        if (hello['snapshotComplete'] == true) await _sendPendingSyncOperations(connectionId);
+      } else {
+        await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'invalidDeviceToken'});
+        msg('تم رفض جهاز يحمل هوية معتمدة لكن رمز أمانه غير صحيح.');
+      }
+      return;
+    }
+    if (_approvalDialogsOpen.contains(remoteId) || !mounted) return;
+    _approvalDialogsOpen.add(remoteId);
+    final approve = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('طلب ربط جهاز جديد'),
+        content: Text('الجهاز: ${hello['user'] ?? 'موظف'}\nمعرّف الجهاز: $remoteId\n\nهل تسمح لهذا الجهاز بالوصول إلى بيانات النشاط ومزامنتها؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('رفض')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('موافقة وربط')),
+        ],
+      ),
+    );
+    _approvalDialogsOpen.remove(remoteId);
+    if (approve == true) {
+      final latest = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+      if (!latest.contains(remoteId)) latest.add(remoteId);
+      await prefs.setStringList('trusted_bluetooth_devices', latest);
+      final random = math.Random.secure();
+      final token = base64Url.encode(List<int>.generate(32, (_) => random.nextInt(256))).replaceAll('=', '');
+      await secureStorage.write(key: 'bluetooth_trusted_device_$remoteId', value: token);
+      _authorizedSyncConnections[connectionId] = remoteId;
+      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': token, 'forceSnapshot': true});
+      msg('تم اعتماد الجهاز وربطه.');
+    } else {
+      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false});
+    }
+  }
+
+  Future<void> _sendInitialSnapshot(String connectionId) async {
+    final sections = _syncableSections.toList()..sort();
+    final snapshot = <String, dynamic>{
+      for (final section in sections)
+        section: (data[section] ?? <Map<String, dynamic>>[])
+            .map((row) => Map<String, dynamic>.from(row)).toList(),
+    };
+    final digest = sha256.convert(utf8.encode(jsonEncode(snapshot))).toString();
+    final coveredOperationIds = (data['syncOutbox'] ?? <Map<String, dynamic>>[])
+        .map((operation) => operation['operationId']?.toString() ?? '')
+        .where((id) => id.isNotEmpty).toList();
+    await _bluetoothSync.send(connectionId, {
+      'type': 'snapshotStart', 'protocol': 1, 'sections': sections,
+      'sha256': digest, 'coveredOperationIds': coveredOperationIds,
+    });
+    for (final section in sections) {
+      final rows = snapshot[section] as List<Map<String, dynamic>>;
+      if (rows.isEmpty) {
+        await _bluetoothSync.send(connectionId, {'type': 'snapshotChunk', 'protocol': 1, 'section': section, 'rows': <dynamic>[]});
+      } else {
+        for (var start = 0; start < rows.length; start += 15) {
+          final end = (start + 15 < rows.length) ? start + 15 : rows.length;
+          await _bluetoothSync.send(connectionId, {
+            'type': 'snapshotChunk', 'protocol': 1, 'section': section,
+            'rows': rows.sublist(start, end),
+          });
+        }
+      }
+    }
+    await _bluetoothSync.send(connectionId, {'type': 'snapshotEnd', 'protocol': 1});
+  }
+
+  Future<void> _revokeTrustedSyncDevice(String deviceId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final trusted = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+    trusted.remove(deviceId);
+    await prefs.setStringList('trusted_bluetooth_devices', trusted);
+    const secureStorage = FlutterSecureStorage();
+    await secureStorage.delete(key: 'bluetooth_trusted_device_$deviceId');
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _resolveSyncConflict(Map<String, dynamic> conflict, {required bool useRemote}) async {
+    final section = conflict['section']?.toString() ?? '';
+    final recordId = conflict['recordId']?.toString() ?? '';
+    if (!_syncableSections.contains(section) || recordId.isEmpty) return;
+    final rows = data[section]!;
+    final remote = conflict['remoteOperation'] is Map
+        ? Map<String, dynamic>.from(conflict['remoteOperation'] as Map)
+        : <String, dynamic>{};
+    final action = remote['action']?.toString() ?? '';
+    final index = rows.indexWhere((row) => _syncRecordIdentity(row) == recordId);
+    for (final pending in data['syncOutbox'] ?? <Map<String, dynamic>>[]) {
+      if (pending['status'] != 'acknowledged' && pending['section']?.toString() == section &&
+          pending['recordId']?.toString() == recordId) {
+        pending['status'] = 'acknowledged';
+        pending['superseded'] = true;
+      }
+    }
+    final resolutionFromEmployee = authenticatedRole.value != 'manager';
+    if (useRemote) {
+      if (action == 'delete') {
+        if (index >= 0) rows.removeAt(index);
+        await _queueSyncOperation(action: 'delete', section: section, recordId: recordId, payload: {'resolvedFromConflict': true}, conflictResolution: resolutionFromEmployee);
+      } else if (remote['payload'] is Map) {
+        final chosen = Map<String, dynamic>.from(remote['payload'] as Map);
+        if (_syncRecordIdentity(chosen).isEmpty) chosen['id'] = recordId;
+        if (index >= 0) { rows[index] = chosen; } else { rows.add(chosen); }
+        await _queueSyncOperation(action: 'upsert', section: section, recordId: recordId, payload: chosen, conflictResolution: resolutionFromEmployee);
+      }
+    } else if (index >= 0) {
+      await _queueSyncOperation(action: 'upsert', section: section, recordId: recordId, payload: rows[index], conflictResolution: resolutionFromEmployee);
+    } else {
+      await _queueSyncOperation(action: 'delete', section: section, recordId: recordId, payload: {'resolvedFromConflict': true}, conflictResolution: resolutionFromEmployee);
+    }
+    conflict['status'] = 'resolved';
+    conflict['resolution'] = useRemote ? 'remote' : 'local';
+    conflict['resolvedAt'] = DateTime.now().toUtc().toIso8601String();
+    await saveData();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _sendPendingSyncOperations(String connectionId) async {
+    if (_syncSendInProgress.contains(connectionId)) return;
+    final peerId = _authorizedSyncConnections[connectionId];
+    if (peerId == null) return;
+    _syncSendInProgress.add(connectionId);
+    try {
+      if (authenticatedRole.value == 'manager') {
+        final trustPrefs = await SharedPreferences.getInstance();
+        if (!(trustPrefs.getStringList('trusted_bluetooth_devices') ?? <String>[]).contains(peerId)) return;
+      }
+      final queue = data['syncOutbox'] ?? <Map<String, dynamic>>[];
+      final pending = queue.where((op) {
+        if (op['superseded'] == true) return false;
+        if (authenticatedRole.value != 'manager') return op['status'] != 'acknowledged';
+        final acknowledgedBy = (op['acknowledgedBy'] as List? ?? const []).map((id) => id.toString()).toSet();
+        return !acknowledgedBy.contains(peerId);
+      }).take(25).toList();
+      if (pending.isEmpty) return;
+      for (final operation in pending) {
+        operation['status'] = 'sent';
+        operation['attempts'] = (int.tryParse(operation['attempts']?.toString() ?? '') ?? 0) + 1;
+        operation['lastAttemptAt'] = DateTime.now().toUtc().toIso8601String();
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('syncOutbox', jsonEncode(queue));
+      await _bluetoothSync.send(connectionId, {
+        'type': 'operations', 'protocol': 1, 'operations': pending,
+      });
+    } catch (error) {
+      msg('تعذّر إرسال دفعة المزامنة؛ ستتم إعادة المحاولة تلقائياً: $error');
+    } finally {
+      _syncSendInProgress.remove(connectionId);
+    }
+  }
+
+  Future<void> _processBluetoothSyncMessage(
+    String connectionId, Map<String, dynamic> message,
+  ) async {
+    if (message['protocol'] != 1) {
+      await _bluetoothSync.send(connectionId, {'type': 'error', 'message': 'إصدار بروتوكول المزامنة غير متوافق'});
+      return;
+    }
+    final type = message['type']?.toString();
+    if (type == 'hello') {
+      final remoteId = message['deviceId']?.toString() ?? '';
+      if (remoteId.isEmpty || remoteId == await _syncDeviceId()) return;
+      if (authenticatedRole.value == 'manager') {
+        await _authorizeSyncDevice(connectionId, remoteId, message);
+      }
+      return;
+    }
+    if (type == 'authorization') {
+      if (message['approved'] == true && (message['pairingToken']?.toString().isNotEmpty ?? false)) {
+        const secureStorage = FlutterSecureStorage();
+        await secureStorage.write(key: 'bluetooth_manager_pairing_token', value: message['pairingToken'].toString());
+        _authorizedSyncConnections[connectionId] = 'manager';
+        final prefs = await SharedPreferences.getInstance();
+        if (message['forceSnapshot'] == true) {
+          await prefs.setBool('bluetooth_initial_snapshot_complete', false);
+          await prefs.setBool('bluetooth_initial_snapshot_blocked', false);
+        }
+        if (prefs.getBool('bluetooth_initial_snapshot_complete') == true) {
+          await _sendPendingSyncOperations(connectionId);
+        } else if (prefs.getBool('bluetooth_initial_snapshot_blocked') != true) {
+          await _bluetoothSync.send(connectionId, {'type': 'requestSnapshot', 'protocol': 1});
+        } else {
+          msg('نقل البيانات الأولي متوقف لحماية بيانات هذا الجهاز.');
+        }
+      } else {
+        const secureStorage = FlutterSecureStorage();
+        await secureStorage.delete(key: 'bluetooth_manager_pairing_token');
+        msg('لم يوافق المدير على ربط هذا الجهاز، أو أن رمز الربط لم يعد صالحاً.');
+      }
+      return;
+    }
+    if (type == 'requestSnapshot' && authenticatedRole.value == 'manager') {
+      final peerId = _authorizedSyncConnections[connectionId];
+      final prefs = await SharedPreferences.getInstance();
+      final trusted = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+      if (peerId != null && trusted.contains(peerId)) await _sendInitialSnapshot(connectionId);
+      return;
+    }
+    if (type == 'snapshotStart') {
+      if (!_authorizedSyncConnections.containsKey(connectionId)) return;
+      final sections = (message['sections'] as List? ?? const []).map((e) => e.toString()).toSet();
+      if (sections.length != _syncableSections.length || !sections.containsAll(_syncableSections)) return;
+      _incomingSnapshots[connectionId] = {for (final section in sections) section: <Map<String, dynamic>>[]};
+      _incomingSnapshotDigests[connectionId] = message['sha256']?.toString() ?? '';
+      _incomingSnapshotCoveredOperations[connectionId] =
+          (message['coveredOperationIds'] as List? ?? const []).map((id) => id.toString()).toList();
+      return;
+    }
+    if (type == 'snapshotChunk') {
+      if (!_authorizedSyncConnections.containsKey(connectionId)) return;
+      final snapshot = _incomingSnapshots[connectionId];
+      final section = message['section']?.toString() ?? '';
+      final rows = message['rows'];
+      if (snapshot == null || !snapshot.containsKey(section) || rows is! List) return;
+      for (final row in rows) { if (row is Map) snapshot[section]!.add(Map<String, dynamic>.from(row)); }
+      return;
+    }
+    if (type == 'snapshotEnd') {
+      if (!_authorizedSyncConnections.containsKey(connectionId)) return;
+      final snapshot = _incomingSnapshots.remove(connectionId);
+      final expectedDigest = _incomingSnapshotDigests.remove(connectionId) ?? '';
+      final coveredOperationIds = _incomingSnapshotCoveredOperations.remove(connectionId) ?? <String>[];
+      if (snapshot == null || snapshot.length != _syncableSections.length || expectedDigest.isEmpty) return;
+      final sortedSnapshotSections = _syncableSections.toList()..sort();
+      final canonicalSnapshot = <String, dynamic>{for (final section in sortedSnapshotSections) section: snapshot[section]};
+      final actualDigest = sha256.convert(utf8.encode(jsonEncode(canonicalSnapshot))).toString();
+      if (actualDigest != expectedDigest) {
+        await _bluetoothSync.send(connectionId, {'type': 'snapshotRejected', 'protocol': 1, 'reason': 'integrityCheckFailed'});
+        msg('فشل التحقق من سلامة نقل البيانات الأولي؛ لم تُستبدل البيانات.');
+        return;
+      }
+      // capitalSnapshots is recalculated locally at startup, so it alone is not user-entered data.
+      final hasLocalRecords = _syncableSections
+              .where((section) => section != 'capitalSnapshots')
+              .any((section) => (data[section] ?? []).isNotEmpty) ||
+          (data['syncOutbox'] ?? <Map<String, dynamic>>[])
+              .any((operation) => operation['status'] != 'acknowledged');
+      if (hasLocalRecords) {
+        final replaceLocal = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('بيانات موجودة على هذا الجهاز'),
+            content: const Text('وصلت نسخة البيانات الأولية من جهاز المدير، لكن هذا الجهاز يحتوي سجلات محلية أو عمليات معلقة. هل تريد استبدال سجلاته بالنسخة القادمة؟ لن يتم دمج السجلين تلقائياً، وستُوقف العمليات المحلية المعلقة عند الموافقة.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء والحفاظ على بياناتي')),
+              FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('استبدال واستعادة نسخة المدير')),
+            ],
+          ),
+        );
+        if (replaceLocal != true) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool('bluetooth_initial_snapshot_blocked', false);
+          await _bluetoothSync.send(connectionId, {'type': 'snapshotRejected', 'protocol': 1, 'reason': 'localDataNotEmpty'});
+          msg('تم إلغاء الاستعادة، وبقيت البيانات المحلية دون تغيير.');
+          return;
+        }
+      }
+      final previousSnapshot = <String, dynamic>{
+        for (final section in _syncableSections)
+          section: (data[section] ?? <Map<String, dynamic>>[])
+              .map((row) => Map<String, dynamic>.from(row)).toList(),
+        'syncOutbox': (data['syncOutbox'] ?? <Map<String, dynamic>>[])
+            .map((row) => Map<String, dynamic>.from(row)).toList(),
+      };
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('bluetooth_initial_snapshot_complete', false);
+      await prefs.setString('bluetooth_snapshot_rollback', jsonEncode(previousSnapshot));
+      try {
+        for (final operation in data['syncOutbox'] ?? <Map<String, dynamic>>[]) {
+          if (operation['status'] != 'acknowledged') {
+            operation['status'] = 'acknowledged';
+            operation['superseded'] = true;
+          }
+        }
+        for (final section in _syncableSections) { data[section] = snapshot[section]!; }
+        await saveData();
+        await prefs.setBool('bluetooth_initial_snapshot_complete', true);
+        await prefs.setBool('bluetooth_initial_snapshot_blocked', false);
+        await prefs.remove('bluetooth_snapshot_rollback');
+      } catch (error) {
+        for (final section in [..._syncableSections, 'syncOutbox']) {
+          data[section] = (previousSnapshot[section] as List)
+              .whereType<Map>().map((row) => Map<String, dynamic>.from(row)).toList();
+          await prefs.setString(section, jsonEncode(data[section]));
+        }
+        await prefs.setBool('bluetooth_initial_snapshot_complete', false);
+        await prefs.remove('bluetooth_snapshot_rollback');
+        rethrow;
+      }
+      if (mounted) setState(() {});
+      await _bluetoothSync.send(connectionId, {
+        'type': 'snapshotApplied', 'protocol': 1,
+        'coveredOperationIds': coveredOperationIds,
+      });
+      await _sendPendingSyncOperations(connectionId);
+      msg('اكتمل نقل بيانات النشاط الأولي من جهاز المدير.');
+      return;
+    }
+    if (type == 'snapshotApplied') {
+      final peerId = _authorizedSyncConnections[connectionId];
+      if (authenticatedRole.value == 'manager' && peerId != null) {
+        final covered = (message['coveredOperationIds'] as List? ?? const []).map((id) => id.toString()).toSet();
+        final trustedPrefs = await SharedPreferences.getInstance();
+        final trusted = trustedPrefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+        if (trusted.contains(peerId) && covered.isNotEmpty) {
+          for (final operation in data['syncOutbox'] ?? <Map<String, dynamic>>[]) {
+            if (covered.contains(operation['operationId']?.toString())) {
+              final acknowledgedBy = (operation['acknowledgedBy'] as List? ?? const []).map((id) => id.toString()).toList();
+              if (!acknowledgedBy.contains(peerId)) acknowledgedBy.add(peerId);
+              operation['acknowledgedBy'] = acknowledgedBy;
+              operation['status'] = trusted.every(acknowledgedBy.contains) ? 'acknowledged' : 'pending';
+            }
+          }
+          await saveData();
+        }
+      }
+      msg('أكد الجهاز استلام البيانات الأولية بنجاح.');
+      await _sendPendingSyncOperations(connectionId);
+      return;
+    }
+    if (type == 'snapshotRejected') { msg('توقف نقل البيانات الأولي لحماية البيانات الموجودة على الجهاز الآخر.'); return; }
+    if (type == 'ack') {
+      final peerId = _authorizedSyncConnections[connectionId];
+      if (peerId == null) return;
+      if (authenticatedRole.value == 'manager') {
+        final prefs = await SharedPreferences.getInstance();
+        if (!(prefs.getStringList('trusted_bluetooth_devices') ?? <String>[]).contains(peerId)) return;
+      }
+      final ids = (message['operationIds'] as List? ?? const []).map((e) => e.toString()).toSet();
+      var changed = false;
+      final trustedForAck = authenticatedRole.value == 'manager'
+          ? (await SharedPreferences.getInstance()).getStringList('trusted_bluetooth_devices') ?? <String>[]
+          : <String>[];
+      for (final operation in data['syncOutbox'] ?? <Map<String, dynamic>>[]) {
+        if (!ids.contains(operation['operationId']?.toString())) continue;
+        if (authenticatedRole.value == 'manager') {
+          final acknowledgedBy = (operation['acknowledgedBy'] as List? ?? const []).map((id) => id.toString()).toList();
+          if (!acknowledgedBy.contains(peerId)) acknowledgedBy.add(peerId);
+          operation['acknowledgedBy'] = acknowledgedBy;
+          operation['status'] = trustedForAck.every(acknowledgedBy.contains) ? 'acknowledged' : 'pending';
+        } else {
+          operation['status'] = 'acknowledged';
+        }
+        operation['acknowledgedAt'] = DateTime.now().toUtc().toIso8601String();
+        changed = true;
+      }
+      if (changed) await saveData();
+      await _sendPendingSyncOperations(connectionId);
+      return;
+    }
+    if (type != 'operations') return;
+    if (!_authorizedSyncConnections.containsKey(connectionId)) return;
+
+    final incoming = message['operations'];
+    if (incoming is! List) return;
+    final processed = data['syncProcessed'] ?? <Map<String, dynamic>>[];
+    final processedIds = processed.map((e) => e['operationId']?.toString()).whereType<String>().toSet();
+    final acknowledgements = <String>[];
+    var changed = false;
+    final prefs = await SharedPreferences.getInstance();
+    final trustedDeviceIds = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+
+    for (final raw in incoming) {
+      if (raw is! Map) continue;
+      final operation = Map<String, dynamic>.from(raw);
+      final operationId = operation['operationId']?.toString() ?? '';
+      final section = operation['section']?.toString() ?? '';
+      final recordId = operation['recordId']?.toString() ?? '';
+      final action = operation['action']?.toString() ?? '';
+      final remoteDeviceId = operation['deviceId']?.toString() ?? '';
+      if (operationId.isEmpty || recordId.isEmpty || remoteDeviceId.isEmpty ||
+          !_syncableSections.contains(section) || !['upsert', 'delete'].contains(action)) continue;
+      if (authenticatedRole.value == 'manager' && !trustedDeviceIds.contains(remoteDeviceId)) continue;
+      if (processedIds.contains(operationId)) {
+        acknowledgements.add(operationId);
+        continue;
+      }
+
+      final localPendingConflict = operation['conflictResolution'] == true ? false :
+          (data['syncOutbox'] ?? <Map<String, dynamic>>[]).any((local) {
+            final acknowledgedBy = (local['acknowledgedBy'] as List? ?? const []).map((id) => id.toString()).toSet();
+            return local['status'] != 'acknowledged' && local['section']?.toString() == section &&
+                local['recordId']?.toString() == recordId && local['deviceId']?.toString() != remoteDeviceId &&
+                !acknowledgedBy.contains(remoteDeviceId);
+          });
+
+      if (localPendingConflict) {
+        (data['syncConflicts'] ??= <Map<String, dynamic>>[]).add({
+          'operationId': operationId, 'section': section, 'recordId': recordId,
+          'remoteOperation': operation,
+          'detectedAt': DateTime.now().toUtc().toIso8601String(), 'status': 'unresolved',
+        });
+      } else {
+        if (authenticatedRole.value == 'manager' && operation['conflictResolution'] == true) {
+          for (final pending in data['syncOutbox'] ?? <Map<String, dynamic>>[]) {
+            if (pending['status'] != 'acknowledged' && pending['section']?.toString() == section &&
+                pending['recordId']?.toString() == recordId) {
+              pending['status'] = 'acknowledged';
+              pending['superseded'] = true;
+            }
+          }
+        }
+        final rows = data[section];
+        if (rows is! List<Map<String, dynamic>>) continue;
+        final index = rows.indexWhere((row) => _syncRecordIdentity(row) == recordId);
+        if (action == 'delete') {
+          if (index >= 0) rows.removeAt(index);
+          if (authenticatedRole.value == 'manager') {
+            await _queueRelayedSyncOperation(
+              action: 'delete', section: section, recordId: recordId,
+              payload: operation['payload'] ?? {'relayedDelete': true}, sourceDeviceId: remoteDeviceId,
+            );
+          }
+        } else {
+          final payload = operation['payload'];
+          if (payload is! Map) continue;
+          final record = Map<String, dynamic>.from(payload);
+          if (_syncRecordIdentity(record).isEmpty) record['id'] = recordId;
+          if (index >= 0) { rows[index] = record; } else { rows.add(record); }
+          if (authenticatedRole.value == 'manager') {
+            await _queueRelayedSyncOperation(
+              action: 'upsert', section: section, recordId: recordId,
+              payload: record, sourceDeviceId: remoteDeviceId,
+            );
+          }
+        }
+      }
+
+      processed.add({
+        'operationId': operationId, 'deviceId': remoteDeviceId,
+        'processedAt': DateTime.now().toUtc().toIso8601String(),
+      });
+      processedIds.add(operationId);
+      acknowledgements.add(operationId);
+      changed = true;
+    }
+
+    if (changed) {
+      await saveData();
+      if (mounted) setState(() {});
+    }
+    if (acknowledgements.isNotEmpty) {
+      await _bluetoothSync.send(connectionId, {
+        'type': 'ack', 'protocol': 1, 'operationIds': acknowledgements,
+      });
+    }
+    if (authenticatedRole.value == 'manager') {
+      for (final peerConnectionId in _authorizedSyncConnections.keys.toList()) {
+        await _sendPendingSyncOperations(peerConnectionId);
+      }
+    } else {
+      await _sendPendingSyncOperations(connectionId);
+    }
+  }
+
   Future<String> _syncDeviceId() async {
     final prefs = await SharedPreferences.getInstance();
     var id = prefs.getString('sync_device_id') ?? '';
@@ -1211,6 +1801,7 @@ class _HomePageState extends State<HomePage> {
     required String section,
     required String recordId,
     required dynamic payload,
+    bool conflictResolution = false,
   }) async {
     if (section == 'auditLog' || section == 'syncOutbox') return;
     final queue = data['syncOutbox'];
@@ -1230,6 +1821,7 @@ class _HomePageState extends State<HomePage> {
       'createdAt': now.toIso8601String(),
       'status': 'pending',
       'attempts': 0,
+      if (conflictResolution) 'conflictResolution': true,
     });
     if (queue.length > 2000) {
       // لا نحذف عمليات غير مؤكدة الإرسال تلقائياً حتى لا نفقد بيانات.
@@ -1239,6 +1831,26 @@ class _HomePageState extends State<HomePage> {
         for (final op in acknowledged.take(removable)) { queue.remove(op); }
       }
     }
+  }
+
+  Future<void> _queueRelayedSyncOperation({
+    required String action,
+    required String section,
+    required String recordId,
+    required dynamic payload,
+    required String sourceDeviceId,
+  }) async {
+    await _queueSyncOperation(
+      action: action, section: section, recordId: recordId, payload: payload,
+    );
+    final queue = data['syncOutbox'] ?? <Map<String, dynamic>>[];
+    if (queue.isEmpty) return;
+    final relayed = queue.last;
+    final acknowledgedBy = <String>[sourceDeviceId];
+    relayed['acknowledgedBy'] = acknowledgedBy;
+    final prefs = await SharedPreferences.getInstance();
+    final trusted = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+    relayed['status'] = trusted.every(acknowledgedBy.contains) ? 'acknowledged' : 'pending';
   }
 
   Future<void> addRecord(
@@ -8305,6 +8917,48 @@ class _HomePageState extends State<HomePage> {
         Card(
           margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           child: ListTile(
+            leading: const Icon(Icons.bluetooth_connected),
+            title: const Text('المزامنة عبر البلوتوث'),
+            subtitle: const Text('اتصال مباشر بين جهاز المدير وأجهزة الموظفين'),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => BluetoothSyncPage(
+                service: _bluetoothSync,
+                isManager: authenticatedRole.value == 'manager',
+              ),
+            )),
+          ),
+        ),
+        if (authenticatedRole.value == 'manager') Card(
+          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: ListTile(
+            leading: const Icon(Icons.verified_user_outlined),
+            title: const Text('الأجهزة الموثوقة للمزامنة'),
+            subtitle: const Text('عرض الأجهزة المعتمدة وإلغاء صلاحية أي جهاز'),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => TrustedBluetoothDevicesPage(onRevoke: _revokeTrustedSyncDevice),
+            )),
+          ),
+        ),
+        Card(
+          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: ListTile(
+            leading: const Icon(Icons.rule_folder_outlined),
+            title: const Text('تعارضات المزامنة'),
+            subtitle: Text('تعارضات غير محسومة: ${(data['syncConflicts'] ?? []).where((c) => c['status'] == 'unresolved').length}'),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => SyncConflictReviewPage(
+                conflicts: data['syncConflicts'] ?? <Map<String, dynamic>>[],
+                onResolve: _resolveSyncConflict,
+              ),
+            )),
+          ),
+        ),
+        Card(
+          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: ListTile(
             leading: const Icon(Icons.palette_outlined),
             title: const Text('إعدادات العرض'),
             subtitle: const Text('أحجام الخطوط والألوان وخلفية البرنامج والوضع الليلي'),
@@ -8648,7 +9302,7 @@ class _HomePageState extends State<HomePage> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(22),
                 color: const Color(0xFF171717),
-                child: const Column(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Icon(Icons.account_balance,

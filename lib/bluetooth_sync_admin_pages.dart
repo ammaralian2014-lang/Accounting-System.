@@ -1,0 +1,97 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class TrustedBluetoothDevicesPage extends StatefulWidget {
+  const TrustedBluetoothDevicesPage({super.key, required this.onRevoke});
+  final Future<void> Function(String deviceId) onRevoke;
+
+  @override
+  State<TrustedBluetoothDevicesPage> createState() => _TrustedBluetoothDevicesPageState();
+}
+
+class _TrustedBluetoothDevicesPageState extends State<TrustedBluetoothDevicesPage> {
+  List<String> _devices = [];
+  bool _loading = true;
+
+  @override
+  void initState() { super.initState(); _load(); }
+
+  Future<void> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _devices = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+      _loading = false;
+    });
+  }
+
+  Future<void> _revoke(String id) async {
+    final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('إلغاء الثقة بالجهاز؟'),
+      content: const Text('لن يستطيع هذا الجهاز مزامنة البيانات بعد إلغاء اعتماده.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('إلغاء الاعتماد'))],
+    ));
+    if (confirm != true) return;
+    await widget.onRevoke(id);
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('الأجهزة الموثوقة')),
+    body: _loading ? const Center(child: CircularProgressIndicator()) : _devices.isEmpty
+      ? const Center(child: Text('لا توجد أجهزة معتمدة حتى الآن.'))
+      : ListView.separated(padding: const EdgeInsets.all(12), itemCount: _devices.length,
+          separatorBuilder: (_, __) => const Divider(),
+          itemBuilder: (_, i) => ListTile(
+            leading: const Icon(Icons.verified_user, color: Colors.green),
+            title: Text('جهاز ${i + 1}'), subtitle: SelectableText(_devices[i]),
+            trailing: IconButton(tooltip: 'إلغاء الاعتماد', icon: const Icon(Icons.remove_circle_outline),
+              onPressed: () => _revoke(_devices[i])),
+          )),
+  );
+}
+
+typedef ConflictResolver = Future<void> Function(Map<String, dynamic> conflict, {required bool useRemote});
+
+class SyncConflictReviewPage extends StatefulWidget {
+  const SyncConflictReviewPage({super.key, required this.conflicts, required this.onResolve});
+  final List<Map<String, dynamic>> conflicts;
+  final ConflictResolver onResolve;
+
+  @override
+  State<SyncConflictReviewPage> createState() => _SyncConflictReviewPageState();
+}
+
+class _SyncConflictReviewPageState extends State<SyncConflictReviewPage> {
+  @override
+  Widget build(BuildContext context) {
+    final unresolved = widget.conflicts.where((c) => c['status'] == 'unresolved').toList().reversed.toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('مراجعة تعارضات المزامنة')),
+      body: unresolved.isEmpty
+        ? const Center(child: Text('لا توجد تعارضات بحاجة إلى حل.'))
+        : ListView.builder(padding: const EdgeInsets.all(12), itemCount: unresolved.length,
+            itemBuilder: (context, index) {
+              final conflict = unresolved[index];
+              final remote = conflict['remoteOperation'] is Map
+                  ? Map<String, dynamic>.from(conflict['remoteOperation'] as Map) : <String, dynamic>{};
+              final localAction = remote['action'] == 'delete' ? 'حذف' : 'تعديل';
+              return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('القسم: ${conflict['section'] ?? ''}', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Text('معرّف السجل: ${conflict['recordId'] ?? ''}'),
+                  Text('التغيير القادم من الجهاز الآخر: $localAction'),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    OutlinedButton(onPressed: () async { await widget.onResolve(conflict, useRemote: false); if (mounted) setState(() {}); }, child: const Text('الاحتفاظ بنسختي')),
+                    FilledButton(onPressed: () async { await widget.onResolve(conflict, useRemote: true); if (mounted) setState(() {}); }, child: const Text('اعتماد نسخة الجهاز الآخر')),
+                  ]),
+                ],
+              )));
+            }),
+    );
+  }
+}
