@@ -59,6 +59,60 @@ workflows:
           print("Generic Android package configured:", package_id)
           PY
 
+
+      - name: Align Android MainActivity package
+        script: |
+          set -e
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          source_root = Path("android/app/src/main")
+          candidates = (
+              list(source_root.rglob("MainActivity.kt")) +
+              list(source_root.rglob("MainActivity.java"))
+          )
+
+          if len(candidates) != 1:
+              raise SystemExit(
+                  "ERROR: Expected exactly one MainActivity source file; found "
+                  + str(len(candidates))
+              )
+
+          activity = candidates[0]
+          content = activity.read_text()
+          package_id = "com.business.accounting"
+
+          content, count = re.subn(
+              r"(?m)^package\\s+[A-Za-z0-9_.]+\\s*;?\\s*$",
+              "package " + package_id + (";" if activity.suffix == ".java" else ""),
+              content,
+              count=1
+          )
+          if count != 1:
+              raise SystemExit("ERROR: MainActivity package declaration not found")
+
+          source_base = next(
+              (parent for parent in activity.parents
+               if parent.name in ("kotlin", "java")),
+              None
+          )
+          if source_base is None:
+              raise SystemExit("ERROR: Kotlin/Java source root not found")
+
+          destination = source_base / "com" / "business" / "accounting" / activity.name
+          destination.parent.mkdir(parents=True, exist_ok=True)
+
+          if destination.exists() and destination != activity:
+              raise SystemExit("ERROR: Target MainActivity file already exists")
+
+          destination.write_text(content)
+          if destination != activity:
+              activity.unlink()
+
+          print("SUCCESS: MainActivity now matches namespace/applicationId " + package_id)
+          PY
+
       - name: Install dependencies
         script: |
           flutter pub get
