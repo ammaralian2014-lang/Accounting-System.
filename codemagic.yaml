@@ -84,7 +84,7 @@ workflows:
           package_id = "com.business.accounting"
 
           content, count = re.subn(
-              r"(?m)^package\\s+[A-Za-z0-9_.]+\\s*;?\\s*$",
+              r"(?m)^package\s+[A-Za-z0-9_.]+\s*;?\s*$",
               "package " + package_id + (";" if activity.suffix == ".java" else ""),
               content,
               count=1
