@@ -148,7 +148,9 @@ class BluetoothSyncService {
       connection.close();
       return;
     }
-    final key = connection.id;
+    // The plugin exposes connection.id as int; normalize it because the
+    // service uses String keys for its connection maps and sync events.
+    final key = connection.id.toString();
     _connections[key] = connection;
     _events.add(BluetoothSyncEvent.connected(key, connection.address));
     _subscriptions.remove(key)?.cancel();
