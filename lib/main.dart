@@ -96,6 +96,14 @@ class ResponsiveDataTable extends StatelessWidget {
 
 const Duration _sessionIdleLimit = Duration(minutes: 5);
 const String _accountsStorageKey = 'business_account_users_v1';
+const String _legacyAccountDataMigratedKey = 'business_account_legacy_data_migrated_v1';
+
+String _accountScopedStorageKey(String key) {
+  final username = authenticatedUsername.value.trim().toLowerCase();
+  if (username.isEmpty) throw StateError('لا يوجد حساب مسجل الدخول لتحديد مساحة التخزين.');
+  return 'account_${Uri.encodeComponent(username)}_$key';
+}
+
 const String _savedLoginUsernameKey = 'business_saved_login_username_v1';
 const String _rememberLoginKey = 'business_remember_login_v1';
 const String _savedLoginPasswordKey = 'business_saved_login_password_v1';
@@ -1322,8 +1330,22 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> loadData() async {
     final prefs = await SharedPreferences.getInstance();
+    final legacyAlreadyMigrated = prefs.getBool(_legacyAccountDataMigratedKey) == true;
+    final scopedSettingsKey = _accountScopedStorageKey('app_settings');
+    if (!legacyAlreadyMigrated && prefs.getString(scopedSettingsKey) == null) {
+      // ترحيل بيانات النسخة القديمة مرة واحدة فقط إلى أول حساب يستخدم هذا الجهاز.
+      final legacySettings = prefs.getString('app_settings');
+      if (legacySettings != null) await prefs.setString(scopedSettingsKey, legacySettings);
+      for (final key in data.keys) {
+        final legacyValue = prefs.getString(key);
+        if (legacyValue != null && prefs.getString(_accountScopedStorageKey(key)) == null) {
+          await prefs.setString(_accountScopedStorageKey(key), legacyValue);
+        }
+      }
+      await prefs.setBool(_legacyAccountDataMigratedKey, true);
+    }
 
-    final rawSettings = prefs.getString('app_settings');
+    final rawSettings = prefs.getString(scopedSettingsKey);
     if (rawSettings != null) {
       try {
         final decodedSettings = jsonDecode(rawSettings);
@@ -1334,7 +1356,7 @@ class _HomePageState extends State<HomePage> {
     }
 
     for (final key in data.keys) {
-      final raw = prefs.getString(key);
+      final raw = prefs.getString(_accountScopedStorageKey(key));
       if (raw == null) continue;
       try {
         final decoded = jsonDecode(raw);
@@ -1348,11 +1370,11 @@ class _HomePageState extends State<HomePage> {
     }
 
     // Recover an interrupted first-pair snapshot before normal startup mutations.
-    final pendingSnapshotRollback = prefs.getString('bluetooth_snapshot_rollback');
+    final pendingSnapshotRollback = prefs.getString(_accountScopedStorageKey('bluetooth_snapshot_rollback'));
     if (pendingSnapshotRollback != null) {
-      if (prefs.getBool('bluetooth_initial_snapshot_complete') == true) {
+      if (prefs.getBool(_accountScopedStorageKey('bluetooth_initial_snapshot_complete')) == true) {
         // The snapshot was committed; only cleanup was interrupted.
-        await prefs.remove('bluetooth_snapshot_rollback');
+        await prefs.remove(_accountScopedStorageKey('bluetooth_snapshot_rollback'));
       } else {
         var recovered = false;
         try {
@@ -1361,13 +1383,13 @@ class _HomePageState extends State<HomePage> {
             final rows = rollback[section];
             if (rows is! List) throw StateError('Invalid snapshot rollback section: $section');
             data[section] = rows.whereType<Map>().map((row) => Map<String, dynamic>.from(row)).toList();
-            await prefs.setString(section, jsonEncode(data[section]));
+            await prefs.setString(_accountScopedStorageKey(section), jsonEncode(data[section]));
           }
           recovered = true;
         } catch (_) {
           // Keep the rollback marker if recovery itself fails; never mark bootstrap complete.
         }
-        if (recovered) await prefs.remove('bluetooth_snapshot_rollback');
+        if (recovered) await prefs.remove(_accountScopedStorageKey('bluetooth_snapshot_rollback'));
       }
     }
 
@@ -1377,12 +1399,12 @@ class _HomePageState extends State<HomePage> {
     // مع تحديث رقم الفاتورة في سجلات الديون المرتبطة دون تغيير المبالغ أو الحركات.
     await renumberAllInvoices();
     await saveCapitalSnapshot();
-    await prefs.setString('sales', jsonEncode(data['sales']));
-    await prefs.setString('purchases', jsonEncode(data['purchases']));
-    await prefs.setString('debts', jsonEncode(data['debts']));
-    await prefs.setString('capitalSnapshots', jsonEncode(data['capitalSnapshots']));
-    await prefs.setString('items', jsonEncode(data['items']));
-    await prefs.setString('app_settings', jsonEncode(settings));
+    await prefs.setString(_accountScopedStorageKey('sales'), jsonEncode(data['sales']));
+    await prefs.setString(_accountScopedStorageKey('purchases'), jsonEncode(data['purchases']));
+    await prefs.setString(_accountScopedStorageKey('debts'), jsonEncode(data['debts']));
+    await prefs.setString(_accountScopedStorageKey('capitalSnapshots'), jsonEncode(data['capitalSnapshots']));
+    await prefs.setString(_accountScopedStorageKey('items'), jsonEncode(data['items']));
+    await prefs.setString(_accountScopedStorageKey('app_settings'), jsonEncode(settings));
     appDisplayNotifier.value = Map<String, dynamic>.from(
       defaultDisplaySettings()..addAll(
         settings['displaySettings'] is Map
@@ -1397,9 +1419,9 @@ class _HomePageState extends State<HomePage> {
     await saveCapitalSnapshot();
     final prefs = await SharedPreferences.getInstance();
     for (final key in data.keys) {
-      await prefs.setString(key, jsonEncode(data[key]));
+      await prefs.setString(_accountScopedStorageKey(key), jsonEncode(data[key]));
     }
-    await prefs.setString('app_settings', jsonEncode(settings));
+    await prefs.setString(_accountScopedStorageKey('app_settings'), jsonEncode(settings));
     appDisplayNotifier.value = Map<String, dynamic>.from(
       defaultDisplaySettings()..addAll(
         settings['displaySettings'] is Map
@@ -4762,30 +4784,18 @@ class _HomePageState extends State<HomePage> {
     }
     try {
       final prefs = await SharedPreferences.getInstance();
-      final accounts = (prefs.getStringList(_accountsStorageKey) ?? [])
-          .map((raw) {
-            try {
-              return Map<String, dynamic>.from(jsonDecode(raw) as Map);
-            } catch (_) {
-              return <String, dynamic>{};
-            }
-          })
-          .where((account) => account.isNotEmpty)
-          .toList();
-
-      // تتضمن النسخة جميع مجموعات البيانات المعروفة والإعدادات وحسابات
-      // المستخدمين (تجزئات كلمات المرور فقط، وليس كلمات المرور الأصلية).
+      // النسخة الاحتياطية تخص الحساب الحالي فقط ولا تتضمن حسابات الدخول الأخرى.
       // لا تُصدّر رخصة الجهاز أو تاريخ التجربة لأنهما مرتبطان بالجهاز.
       final payload = <String, dynamic>{
         'app': 'business_accounting_system',
-        'formatVersion': 6,
+        'formatVersion': 7,
+        'accountUsername': authenticatedUsername.value,
         'createdAt': DateTime.now().toUtc().toIso8601String(),
         'data': {
           for (final key in data.keys)
             key: data[key]!.map((row) => Map<String, dynamic>.from(row)).toList(),
         },
         'settings': Map<String, dynamic>.from(settings),
-        'accounts': accounts,
       };
       final canonicalPayload = jsonEncode(payload);
       final backup = <String, dynamic>{
@@ -4841,7 +4851,7 @@ class _HomePageState extends State<HomePage> {
       final version = decoded['formatVersion'] is int
           ? decoded['formatVersion'] as int
           : (decoded['version'] is int ? decoded['version'] as int : 0);
-      if (version < 5 || version > 6) {
+      if (version < 5 || version > 7) {
         msg('إصدار ملف النسخة الاحتياطية غير مدعوم');
         return;
       }
@@ -4897,18 +4907,6 @@ class _HomePageState extends State<HomePage> {
           ? {...defaultSettings(), ...Map<String, dynamic>.from(restoredSettings)}
           : defaultSettings();
 
-      List<String>? validatedAccounts;
-      if (decoded['accounts'] != null) {
-        final rawAccounts = decoded['accounts'];
-        if (rawAccounts is! List || !rawAccounts.every((account) => account is Map)) {
-          msg('حسابات المستخدمين في النسخة غير صالحة؛ لم تتغير بياناتك');
-          return;
-        }
-        validatedAccounts = rawAccounts
-            .map((account) => jsonEncode(Map<String, dynamic>.from(account as Map)))
-            .toList();
-      }
-
       final confirm = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -4933,7 +4931,6 @@ class _HomePageState extends State<HomePage> {
       };
       final previousSettings = Map<String, dynamic>.from(settings);
       final prefs = await SharedPreferences.getInstance();
-      final previousAccounts = prefs.getStringList(_accountsStorageKey);
 
       // كل التحقق اكتمل قبل الكتابة. إذا فشلت عملية الحفظ نعيد الحالة
       // داخل الذاكرة والتخزين المحلي قدر الإمكان بدلاً من ترك استعادة جزئية.
@@ -4942,13 +4939,9 @@ class _HomePageState extends State<HomePage> {
           data[key] = validatedData[key]!;
         }
         settings = validatedSettings;
-        if (validatedAccounts != null) {
-          await prefs.setStringList(_accountsStorageKey, validatedAccounts);
-        }
         _appendAudit('استعادة نسخة احتياطية', 'backup', details: {
           'formatVersion': version,
           'createdAt': decoded['createdAt']?.toString(),
-          'restoredAccounts': validatedAccounts != null,
         });
         await saveData();
       } catch (writeError) {
@@ -4957,21 +4950,14 @@ class _HomePageState extends State<HomePage> {
         }
         settings = previousSettings;
         for (final key in data.keys) {
-          await prefs.setString(key, jsonEncode(previousData[key]));
+          await prefs.setString(_accountScopedStorageKey(key), jsonEncode(previousData[key]));
         }
-        await prefs.setString('app_settings', jsonEncode(previousSettings));
-        if (previousAccounts == null) {
-          await prefs.remove(_accountsStorageKey);
-        } else {
-          await prefs.setStringList(_accountsStorageKey, previousAccounts);
-        }
+        await prefs.setString(_accountScopedStorageKey('app_settings'), jsonEncode(previousSettings));
         rethrow;
       }
       if (mounted) {
         setState(() {});
-        msg(validatedAccounts == null
-            ? 'تمت استعادة البيانات والإعدادات. أعد تشغيل التطبيق لتحديث الجلسة.'
-            : 'تمت استعادة البيانات والإعدادات وحسابات المستخدمين. أعد تشغيل التطبيق لتحديث تسجيل الدخول.');
+        msg('تمت استعادة بيانات الحساب الحالي وإعداداته فقط.');
       }
     } catch (e) {
       msg('تعذرت الاستعادة: $e');
