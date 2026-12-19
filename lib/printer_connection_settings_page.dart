@@ -195,14 +195,23 @@ class _PrinterConnectionSettingsPageState
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'android', label: Text('عبر أندرويد')),
-                ButtonSegment(value: 'thermal', label: Text('حرارية مباشرة')),
+            DropdownButtonFormField<String>(
+              value: _printMethod,
+              decoration: const InputDecoration(
+                labelText: 'طريقة الطباعة',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(value: 'android', child: Text('عبر أندرويد')),
+                DropdownMenuItem(value: 'thermal', child: Text('حرارية مباشرة')),
               ],
-              selected: {_printMethod},
-              onSelectionChanged: (value) =>
-                  setState(() => _printMethod = value.first),
+              onChanged: (value) {
+                if (value == null) return;
+                setState(() {
+                  _printMethod = value;
+                  _paperSize = value == 'thermal' ? '80' : 'a4';
+                });
+              },
             ),
             const SizedBox(height: 20),
             DropdownButtonFormField<String>(
