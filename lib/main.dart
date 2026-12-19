@@ -1370,11 +1370,11 @@ class _HomePageState extends State<HomePage> {
     }
 
     // Recover an interrupted first-pair snapshot before normal startup mutations.
-    final pendingSnapshotRollback = prefs.getString(_accountScopedStorageKey('bluetooth_snapshot_rollback'));
+    final pendingSnapshotRollback = prefs.getString(_accountScopedStorageKey(_syncPreferenceKey('snapshot_rollback')));
     if (pendingSnapshotRollback != null) {
-      if (prefs.getBool(_accountScopedStorageKey('bluetooth_initial_snapshot_complete')) == true) {
+      if (prefs.getBool(_accountScopedStorageKey(_syncPreferenceKey('initial_snapshot_complete'))) == true) {
         // The snapshot was committed; only cleanup was interrupted.
-        await prefs.remove(_accountScopedStorageKey('bluetooth_snapshot_rollback'));
+        await prefs.remove(_accountScopedStorageKey(_syncPreferenceKey('snapshot_rollback')));
       } else {
         var recovered = false;
         try {
@@ -1389,7 +1389,7 @@ class _HomePageState extends State<HomePage> {
         } catch (_) {
           // Keep the rollback marker if recovery itself fails; never mark bootstrap complete.
         }
-        if (recovered) await prefs.remove(_accountScopedStorageKey('bluetooth_snapshot_rollback'));
+        if (recovered) await prefs.remove(_accountScopedStorageKey(_syncPreferenceKey('snapshot_rollback')));
       }
     }
 
@@ -1592,7 +1592,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _authorizeSyncDevice(String connectionId, String remoteId, Map<String, dynamic> hello) async {
     final prefs = await SharedPreferences.getInstance();
     const secureStorage = FlutterSecureStorage();
-    final trustedKey = _syncPreferenceKey('trusted_bluetooth_devices');
+    final trustedKey = _syncPreferenceKey(_syncPreferenceKey('trusted_bluetooth_devices'));
     final trusted = prefs.getStringList(trustedKey) ?? <String>[];
     final storedToken = await secureStorage.read(key: 'bluetooth_trusted_device_${Uri.encodeComponent(authenticatedUsername.value.trim().toLowerCase())}_$remoteId');
     if (hello['role']?.toString() != 'employee') {
@@ -1680,11 +1680,11 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _revokeTrustedSyncDevice(String deviceId) async {
     final prefs = await SharedPreferences.getInstance();
-    final trusted = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+    final trusted = prefs.getStringList(_syncPreferenceKey('trusted_bluetooth_devices')) ?? <String>[];
     trusted.remove(deviceId);
-    await prefs.setStringList('trusted_bluetooth_devices', trusted);
+    await prefs.setStringList(_syncPreferenceKey('trusted_bluetooth_devices'), trusted);
     const secureStorage = FlutterSecureStorage();
-    await secureStorage.delete(key: 'bluetooth_trusted_device_$deviceId');
+    await secureStorage.delete(key: 'bluetooth_trusted_device_${Uri.encodeComponent(authenticatedUsername.value.trim().toLowerCase())}_$deviceId');
     if (mounted) setState(() {});
   }
 
@@ -1736,7 +1736,7 @@ class _HomePageState extends State<HomePage> {
     try {
       if (authenticatedRole.value == 'manager') {
         final trustPrefs = await SharedPreferences.getInstance();
-        if (!(trustPrefs.getStringList('trusted_bluetooth_devices') ?? <String>[]).contains(peerId)) return;
+        if (!(trustPrefs.getStringList(_syncPreferenceKey('trusted_bluetooth_devices')) ?? <String>[]).contains(peerId)) return;
       }
       final queue = data['syncOutbox'] ?? <Map<String, dynamic>>[];
       final pending = queue.where((op) {
@@ -1810,7 +1810,7 @@ class _HomePageState extends State<HomePage> {
         }
       } else {
         const secureStorage = FlutterSecureStorage();
-        await secureStorage.delete(key: 'bluetooth_manager_pairing_token');
+        await secureStorage.delete(key: _syncPairingTokenKey());
         msg('لم يوافق المدير على ربط هذا الجهاز، أو أن رمز الربط لم يعد صالحاً.');
       }
       return;
@@ -1818,7 +1818,7 @@ class _HomePageState extends State<HomePage> {
     if (type == 'requestSnapshot' && authenticatedRole.value == 'manager') {
       final peerId = _authorizedSyncConnections[connectionId];
       final prefs = await SharedPreferences.getInstance();
-      final trusted = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+      final trusted = prefs.getStringList(_syncPreferenceKey('trusted_bluetooth_devices')) ?? <String>[];
       if (peerId != null && trusted.contains(peerId)) await _sendInitialSnapshot(connectionId);
       return;
     }
@@ -1876,7 +1876,7 @@ class _HomePageState extends State<HomePage> {
         );
         if (replaceLocal != true) {
           final prefs = await SharedPreferences.getInstance();
-          await prefs.setBool('bluetooth_initial_snapshot_blocked', false);
+          await prefs.setBool(_syncPreferenceKey('initial_snapshot_blocked'), false);
           await _bluetoothSync.send(connectionId, {'type': 'snapshotRejected', 'protocol': 1, 'reason': 'localDataNotEmpty'});
           msg('تم إلغاء الاستعادة، وبقيت البيانات المحلية دون تغيير.');
           return;
@@ -1890,8 +1890,8 @@ class _HomePageState extends State<HomePage> {
             .map((row) => Map<String, dynamic>.from(row)).toList(),
       };
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('bluetooth_initial_snapshot_complete', false);
-      await prefs.setString('bluetooth_snapshot_rollback', jsonEncode(previousSnapshot));
+      await prefs.setBool(_syncPreferenceKey('initial_snapshot_complete'), false);
+      await prefs.setString(_syncPreferenceKey('snapshot_rollback'), jsonEncode(previousSnapshot));
       try {
         for (final operation in data['syncOutbox'] ?? <Map<String, dynamic>>[]) {
           if (operation['status'] != 'acknowledged') {
@@ -1901,17 +1901,17 @@ class _HomePageState extends State<HomePage> {
         }
         for (final section in _syncableSections) { data[section] = snapshot[section]!; }
         await saveData();
-        await prefs.setBool('bluetooth_initial_snapshot_complete', true);
-        await prefs.setBool('bluetooth_initial_snapshot_blocked', false);
-        await prefs.remove('bluetooth_snapshot_rollback');
+        await prefs.setBool(_syncPreferenceKey('initial_snapshot_complete'), true);
+        await prefs.setBool(_syncPreferenceKey('initial_snapshot_blocked'), false);
+        await prefs.remove(_syncPreferenceKey('snapshot_rollback'));
       } catch (error) {
         for (final section in [..._syncableSections, 'syncOutbox']) {
           data[section] = (previousSnapshot[section] as List)
               .whereType<Map>().map((row) => Map<String, dynamic>.from(row)).toList();
           await prefs.setString(section, jsonEncode(data[section]));
         }
-        await prefs.setBool('bluetooth_initial_snapshot_complete', false);
-        await prefs.remove('bluetooth_snapshot_rollback');
+        await prefs.setBool(_syncPreferenceKey('initial_snapshot_complete'), false);
+        await prefs.remove(_syncPreferenceKey('snapshot_rollback'));
         rethrow;
       }
       if (mounted) setState(() {});
@@ -1928,7 +1928,7 @@ class _HomePageState extends State<HomePage> {
       if (authenticatedRole.value == 'manager' && peerId != null) {
         final covered = (message['coveredOperationIds'] as List? ?? const []).map((id) => id.toString()).toSet();
         final trustedPrefs = await SharedPreferences.getInstance();
-        final trusted = trustedPrefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+        final trusted = trustedPrefs.getStringList(_syncPreferenceKey('trusted_bluetooth_devices')) ?? <String>[];
         if (trusted.contains(peerId) && covered.isNotEmpty) {
           for (final operation in data['syncOutbox'] ?? <Map<String, dynamic>>[]) {
             if (covered.contains(operation['operationId']?.toString())) {
@@ -1951,12 +1951,12 @@ class _HomePageState extends State<HomePage> {
       if (peerId == null) return;
       if (authenticatedRole.value == 'manager') {
         final prefs = await SharedPreferences.getInstance();
-        if (!(prefs.getStringList('trusted_bluetooth_devices') ?? <String>[]).contains(peerId)) return;
+        if (!(prefs.getStringList(_syncPreferenceKey('trusted_bluetooth_devices')) ?? <String>[]).contains(peerId)) return;
       }
       final ids = (message['operationIds'] as List? ?? const []).map((e) => e.toString()).toSet();
       var changed = false;
       final trustedForAck = authenticatedRole.value == 'manager'
-          ? (await SharedPreferences.getInstance()).getStringList('trusted_bluetooth_devices') ?? <String>[]
+          ? (await SharedPreferences.getInstance()).getStringList(_syncPreferenceKey('trusted_bluetooth_devices')) ?? <String>[]
           : <String>[];
       for (final operation in data['syncOutbox'] ?? <Map<String, dynamic>>[]) {
         if (!ids.contains(operation['operationId']?.toString())) continue;
@@ -1985,7 +1985,7 @@ class _HomePageState extends State<HomePage> {
     final acknowledgements = <String>[];
     var changed = false;
     final prefs = await SharedPreferences.getInstance();
-    final trustedDeviceIds = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+    final trustedDeviceIds = prefs.getStringList(_syncPreferenceKey('trusted_bluetooth_devices')) ?? <String>[];
 
     for (final raw in incoming) {
       if (raw is! Map) continue;
@@ -2150,7 +2150,7 @@ class _HomePageState extends State<HomePage> {
     final acknowledgedBy = <String>[sourceDeviceId];
     relayed['acknowledgedBy'] = acknowledgedBy;
     final prefs = await SharedPreferences.getInstance();
-    final trusted = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+    final trusted = prefs.getStringList(_syncPreferenceKey('trusted_bluetooth_devices')) ?? <String>[];
     relayed['status'] = trusted.every(acknowledgedBy.contains) ? 'acknowledged' : 'pending';
   }
 
