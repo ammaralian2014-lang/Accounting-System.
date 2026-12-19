@@ -9190,11 +9190,6 @@ class _HomePageState extends State<HomePage> {
     final a4TextColor = PdfColor.fromInt(int.parse('FF$a4ColorHex', radix: 16));
     final a4Weight = a4Bold ? pw.FontWeight.bold : pw.FontWeight.normal;
     final margin = a4Pdf ? 24.0 : (compact ? 4.0 : 6.0);
-    final bodySize = a4Pdf ? a4FontSize : (compact ? 7.0 : 8.5);
-    final smallSize = a4Pdf
-        ? (a4FontSize - 1.0).clamp(9.0, 12.0).toDouble()
-        : (compact ? 6.2 : 7.5);
-    final storeTitleSize = a4Pdf ? (a4FontSize + 5.0) : (compact ? 12.0 : 15.0);
     final invoiceFonts = settings['invoiceFontSizes'] is Map
         ? Map<String, dynamic>.from(settings['invoiceFontSizes'] as Map)
         : <String, dynamic>{};
@@ -9202,6 +9197,15 @@ class _HomePageState extends State<HomePage> {
         ((invoiceFonts[key] as num?)?.toDouble() ?? fallback)
             .clamp(min, max)
             .toDouble();
+    final bodySize = a4Pdf
+        ? a4FontSize
+        : invoiceFont('details', compact ? 7.0 : 8.5, 6.0, 14.0);
+    final smallSize = a4Pdf
+        ? (a4FontSize - 1.0).clamp(8.0, 12.0).toDouble()
+        : invoiceFont('header', compact ? 6.2 : 7.5, 5.5, 12.0);
+    final storeTitleSize = a4Pdf
+        ? (a4FontSize + 5.0)
+        : invoiceFont('storeTitle', compact ? 12.0 : 15.0, 8.0, 20.0);
     final tableSize = a4Pdf ? bodySize : invoiceFont('table', compact ? 6.0 : 7.5, 5.0, 12.0);
     final totalsSize = a4Pdf ? bodySize : invoiceFont('totals', compact ? 6.8 : 8.5, 5.5, 13.0);
     final created =
@@ -9418,34 +9422,34 @@ class _HomePageState extends State<HomePage> {
                       font,
                       'إجمالي الفاتورة',
                       money(total),
-                      bodySize,
+                      totalsSize,
                       bold: true,
                     ),
                     _receiptTotalLine(
                       font,
                       'رصيد سابق',
                       money(previous),
-                      smallSize,
+                      totalsSize,
                     ),
                     _receiptTotalLine(
                       font,
                       'إجمالي المستحق',
                       money(previous + total),
-                      bodySize,
+                      totalsSize,
                       bold: true,
                     ),
-                    _receiptTotalLine(font, 'المدفوع', money(paid), smallSize),
+                    _receiptTotalLine(font, 'المدفوع', money(paid), totalsSize),
                     _receiptTotalLine(
                       font,
                       'الباقي من الفاتورة',
                       money(currentBalance),
-                      smallSize,
+                      totalsSize,
                     ),
                     _receiptTotalLine(
                       font,
                       'إجمالي المتبقي',
                       money(previous + currentBalance),
-                      bodySize,
+                      totalsSize,
                       bold: true,
                     ),
                     pw.Divider(thickness: .7),
