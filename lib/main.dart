@@ -9671,7 +9671,7 @@ class _HomePageState extends State<HomePage> {
                             .map(
                               (entry) => pw.Padding(
                                 padding: pw.EdgeInsets.only(
-                                  bottom: entry.key == invoiceHeaderText.split('\\n').length - 1
+                                  bottom: entry.key == invoiceHeaderText.split('\n').length - 1
                                       ? 0
                                       : invoiceHeaderLineSpacing,
                                 ),
@@ -16196,14 +16196,14 @@ class _HomePageState extends State<HomePage> {
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: previewInvoiceText(headerController.text)
-                                .split('\\n')
+                                .split('\n')
                                 .where((line) => line.trim().isNotEmpty)
                                 .toList()
                                 .asMap()
                                 .entries
                                 .map((entry) => Padding(
                                       padding: EdgeInsets.only(
-                                        bottom: entry.key == previewInvoiceText(headerController.text).split('\\n').where((line) => line.trim().isNotEmpty).length - 1
+                                        bottom: entry.key == previewInvoiceText(headerController.text).split('\n').where((line) => line.trim().isNotEmpty).length - 1
                                             ? 0
                                             : headerLineSpacing,
                                       ),
