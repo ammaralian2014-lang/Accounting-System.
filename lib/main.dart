@@ -1692,7 +1692,8 @@ class _HomePageState extends State<HomePage> {
     final replacementRequestValid = replacementExpiry > DateTime.now().millisecondsSinceEpoch;
     final replacingDevice = replacementRequestValid && pendingReplacement.isNotEmpty && pendingReplacement == username &&
         existing.isNotEmpty && existing['role']?.toString() == 'employee' &&
-        existing['managerUsername']?.toString().trim().toLowerCase() == managerUsername;
+        existing['managerUsername']?.toString().trim().toLowerCase() == managerUsername &&
+        existing['workspaceId']?.toString().trim() == workspace;
     final enrolling=linked.isEmpty&&employeeWorkspace.isEmpty&&accountId.isNotEmpty&&hello['snapshotComplete']!=true&&existing.isEmpty;
     if(existing.isNotEmpty&&(existing['role']?.toString()!='employee'||
       (existing['managerUsername']?.toString().trim().isNotEmpty==true&&existing['managerUsername'].toString().trim().toLowerCase()!=managerUsername)||
@@ -1819,7 +1820,7 @@ class _HomePageState extends State<HomePage> {
     await secureStorage.write(key:tokenKey,value:token);
     _authorizedSyncConnections[connectionId]=remoteId;
     await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':true,'pairingToken':token,'forceSnapshot':true,
-      'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
+      'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'accountId':existing['accountId']?.toString(),'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
     msg(enrolling?'تم اعتماد حساب الموظف وإضافته إلى الشركة.':'تم اعتماد جهاز الموظف وربطه.');
   }
 
