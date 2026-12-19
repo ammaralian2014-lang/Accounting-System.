@@ -17386,12 +17386,12 @@ class _HomePageState extends State<HomePage> {
                 onTap: editStoreDetails,
               ),
               ListTile(
-                title: const Text('إعدادات خطوط الفاتورة'),
+                title: const Text('إعدادات طباعة الفواتير'),
                 subtitle: const Text(
-                  'التحكم بأحجام الخطوط في المعاينة والطباعة',
+                  'تعديل رأس الفاتورة وتذييلها وأحجام الخطوط وتنسيق الورق',
                 ),
                 trailing: const Icon(Icons.text_fields),
-                onTap: editInvoiceFontSettings,
+                onTap: editInvoicePrintSettings,
               ),
               ListTile(
                 title: const Text('إعدادات طباعة التقارير'),
