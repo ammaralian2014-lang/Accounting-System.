@@ -1643,6 +1643,12 @@ class _HomePageState extends State<HomePage> {
       _syncMessageChains.remove(event.connectionId);
     } else if (event.type == 'message' && event.connectionId != null && event.payload != null) {
       final connectionId = event.connectionId!;
+      // The manager awaits this response inside the hello handler. Bypass the
+      // serialized queue here to avoid blocking the response behind that handler.
+      if (event.payload!['type'] == 'verificationResponse' && authenticatedRole.value == 'manager') {
+        await _processBluetoothSyncMessage(connectionId, event.payload!);
+        return;
+      }
       final previous = _syncMessageChains[connectionId] ?? Future<void>.value();
       final next = previous.then((_) async {
         try {
@@ -1711,7 +1717,7 @@ class _HomePageState extends State<HomePage> {
         // rather than silently trusting a device that only claims the same IDs.
         _authorizedSyncConnections[connectionId]=remoteId;
         await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':true,'pairingToken':storedToken,
-          'forceSnapshot':hello['snapshotComplete']!=true,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
+          'forceSnapshot':hello['snapshotComplete']!=true,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'accountId':existing['accountId']?.toString(),'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
         if(hello['snapshotComplete']==true)await _sendPendingSyncOperations(connectionId);
       }else{
         // A trusted address without the matching saved token is not silently
@@ -1774,7 +1780,9 @@ class _HomePageState extends State<HomePage> {
         'workspaceId':workspace,'permissions':[..._defaultEmployeePages],'createdAt':DateTime.now().toUtc().toIso8601String()});
     }else{
       existing['managerUsername']=managerUsername;existing['workspaceId']=workspace;existing['active']=true;
-      if(accountId.isNotEmpty)existing['accountId']=accountId;
+      // Preserve the permanent employee identity when a replacement phone
+      // creates a fresh local account ID.
+      if (!replacingDevice && accountId.isNotEmpty) existing['accountId']=accountId;
       if (replacingDevice) {
         final oldDeviceId = existing['deviceId']?.toString() ?? '';
         if (oldDeviceId.isNotEmpty && oldDeviceId != remoteId) {
@@ -1948,7 +1956,7 @@ class _HomePageState extends State<HomePage> {
             controller: controller, autofocus: true, keyboardType: TextInputType.number,
             maxLength: 6, textDirection: TextDirection.ltr,
             decoration: const InputDecoration(labelText: 'أدخل رمز التحقق المكوّن من 6 أرقام'),
-            validator: (value) => value == null || !RegExp(r'^\\d{6}$').hasMatch(value.trim()) ? 'أدخل الرمز المكوّن من 6 أرقام' : null,
+            validator: (value) => value == null || !RegExp(r'^\d{6}$').hasMatch(value.trim()) ? 'أدخل الرمز المكوّن من 6 أرقام' : null,
           )),
           actions: [
             FilledButton(onPressed: () { if (formKey.currentState?.validate() == true) Navigator.pop(ctx, controller.text.trim()); }, child: const Text('تأكيد')),
@@ -2004,6 +2012,9 @@ class _HomePageState extends State<HomePage> {
           if (index >= 0) {
             accounts[index]['workspaceId'] = message['workspaceId'].toString();
             accounts[index]['managerUsername'] = respondingManager;
+            if (message['accountId']?.toString().isNotEmpty == true) {
+              accounts[index]['accountId'] = message['accountId'].toString();
+            }
             accounts[index]['enrollmentPending'] = false;
             if (message['permissions'] is List) {
               accounts[index]['permissions'] = List<dynamic>.from(message['permissions'] as List);
