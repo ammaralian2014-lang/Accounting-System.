@@ -4978,7 +4978,7 @@ class _HomePageState extends State<HomePage> {
           void showBarcodeSuccess() {
             refresh(() => scanSuccessFlash = true);
             Future.delayed(const Duration(milliseconds: 420), () {
-              if (mounted && scannerActive) {
+              if (context.mounted && scannerActive) {
                 refresh(() => scanSuccessFlash = false);
               }
             });
