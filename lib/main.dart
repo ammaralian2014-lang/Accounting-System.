@@ -14,6 +14,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'package:thermal_printer_plus/thermal_printer.dart';
+import 'package:thermal_printer_plus/esc_pos_utils_platform/esc_pos_utils_platform.dart';
 import 'printer_connection_settings_page.dart';
 import 'bluetooth_sync_service.dart';
 import 'bluetooth_sync_page.dart';
@@ -6042,7 +6044,7 @@ class _HomePageState extends State<HomePage> {
 
     // الطباعة تتم بعد حفظ الفاتورة وتسجيل حركاتها، ولا تعيد إنشاء أي حركة.
     if (header['printAfterSave'] == true) {
-      await printSalesInvoice({
+      final savedInvoice = {
         'invoiceId': invoiceId,
         'invoiceNumber': invoiceNumber,
         'party': party,
@@ -6053,7 +6055,15 @@ class _HomePageState extends State<HomePage> {
         'balance': n(header['balance']),
         'previousBalance': previousBalance,
         'rows': invoiceRows,
-      }, a4Pdf: settings['invoiceDefaultPrintFormat'] == 'a4');
+      };
+      if (settings['invoicePrintMethod'] == 'thermal') {
+        await printSalesInvoiceDirect(savedInvoice);
+      } else {
+        await printSalesInvoice(
+          savedInvoice,
+          a4Pdf: settings['invoiceDefaultPrintFormat'] == 'a4',
+        );
+      }
     }
   }
 
@@ -9045,7 +9055,13 @@ class _HomePageState extends State<HomePage> {
               icon: const Icon(Icons.preview),
               label: const Text('معاينة قبل الطباعة'),
             ),
-            if (settings['invoicePrintMethod'] != 'thermal')
+            if (settings['invoicePrintMethod'] == 'thermal')
+              FilledButton.icon(
+                onPressed: () => printSalesInvoiceDirect(invoice),
+                icon: const Icon(Icons.print),
+                label: const Text('طباعة مباشرة'),
+              )
+            else
               FilledButton.icon(
                 onPressed: () async {
                   try {
@@ -9406,6 +9422,108 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     return doc.save();
+  }
+
+  Future<void> printSalesInvoiceDirect(
+    Map<String, dynamic> invoice,
+  ) async {
+    final connection = settings['invoicePrinterType']?.toString() ?? 'network';
+    final address = settings['invoicePrinterAddress']?.toString().trim() ?? '';
+    final paperSetting = settings['invoicePaperSize']?.toString() ?? '';
+    final paperWidth = paperSetting == '58' || paperSetting == '80'
+        ? paperSetting
+        : (settings['invoicePaperWidth']?.toString() == '58' ? '58' : '80');
+    final manager = PrinterManager.instance;
+    final printerType = switch (connection) {
+      'bluetooth' => PrinterType.bluetooth,
+      'usb' => PrinterType.usb,
+      _ => PrinterType.network,
+    };
+
+    try {
+      if (connection != 'usb' && address.isEmpty) {
+        throw Exception('عنوان الطابعة غير محفوظ. افتح إعدادات الطابعة وحدد الجهاز.');
+      }
+
+      // Render the existing Arabic PDF as an image to preserve shaping and RTL.
+      final pdfBytes = await buildSalesInvoicePdf(
+        invoice,
+        paperSize: paperWidth,
+      );
+      final profile = await CapabilityProfile.load();
+      final generator = Generator(
+        paperWidth == '58' ? PaperSize.mm58 : PaperSize.mm80,
+        profile,
+      );
+      final printBytes = <int>[];
+      final dpi = paperWidth == '58' ? 168.0 : 183.0;
+      var pageCount = 0;
+      await for (final page in Printing.raster(pdfBytes, dpi: dpi)) {
+        printBytes.addAll(
+          generator.imageRaster(page.asImage(), align: PosAlign.center),
+        );
+        printBytes.addAll(generator.feed(1));
+        pageCount++;
+      }
+      if (pageCount == 0 || printBytes.isEmpty) {
+        throw Exception('تعذر تحويل الفاتورة إلى صورة للطباعة.');
+      }
+      printBytes.addAll(generator.feed(2));
+      printBytes.addAll(generator.cut());
+
+      bool connected;
+      switch (connection) {
+        case 'bluetooth':
+          connected = await manager.connect(
+            type: printerType,
+            model: BluetoothPrinterInput(
+              name: settings['invoicePrinterName']?.toString(),
+              address: address,
+              isBle: false,
+              autoConnect: true,
+            ),
+          );
+          break;
+        case 'usb':
+          connected = await manager.connect(
+            type: printerType,
+            model: UsbPrinterInput(
+              name: settings['invoicePrinterName']?.toString(),
+              vendorId: settings['invoicePrinterVendorId']?.toString(),
+              productId: settings['invoicePrinterProductId']?.toString(),
+            ),
+          );
+          break;
+        default:
+          final port = int.tryParse(
+                settings['invoicePrinterPort']?.toString() ?? '9100',
+              ) ??
+              9100;
+          connected = await manager.connect(
+            type: printerType,
+            model: TcpPrinterInput(ipAddress: address, port: port),
+          );
+      }
+      if (!connected) {
+        throw Exception('تعذر الاتصال بالطابعة. تحقق من تشغيلها واتصالها.');
+      }
+
+      // Android Bluetooth printers may finish connecting asynchronously.
+      if (printerType == PrinterType.bluetooth) {
+        await Future<void>.delayed(const Duration(milliseconds: 1000));
+      }
+      final sent = await manager.send(type: printerType, bytes: printBytes);
+      if (!sent) {
+        throw Exception('اتصل التطبيق بالطابعة لكن تعذر إرسال بيانات الفاتورة.');
+      }
+      await manager.disconnect(type: printerType);
+      msg('تم إرسال الفاتورة إلى الطابعة الحرارية');
+    } catch (error) {
+      try {
+        await manager.disconnect(type: printerType);
+      } catch (_) {}
+      msg('تعذرت الطباعة الحرارية: $error');
+    }
   }
 
   Future<void> printSalesInvoice(
