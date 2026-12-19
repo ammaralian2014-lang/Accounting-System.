@@ -1066,7 +1066,7 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _bluetoothEventsSubscription = _bluetoothSync.events.listen(_handleBluetoothSyncEvent);
     if (authenticatedRole.value != 'manager') {
-      _bluetoothSync.resumeAutoReconnect();
+      _bluetoothSync.resumeAutoReconnect(storageKey: _syncPreferenceKey('manager_address'));
     } else {
       _restoreManagerBluetoothServer();
     }
@@ -9198,6 +9198,8 @@ class _HomePageState extends State<HomePage> {
               builder: (_) => BluetoothSyncPage(
                 service: _bluetoothSync,
                 isManager: authenticatedRole.value == 'manager',
+                peerAddressKey: _syncPreferenceKey('manager_address'),
+                managerServerEnabledKey: _syncPreferenceKey('manager_server_enabled'),
               ),
             )),
           ),
@@ -9210,7 +9212,7 @@ class _HomePageState extends State<HomePage> {
             subtitle: const Text('عرض الأجهزة المعتمدة وإلغاء صلاحية أي جهاز'),
             trailing: const Icon(Icons.chevron_left),
             onTap: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => TrustedBluetoothDevicesPage(onRevoke: _revokeTrustedSyncDevice),
+              builder: (_) => TrustedBluetoothDevicesPage(onRevoke: _revokeTrustedSyncDevice, storageKey: _syncPreferenceKey('trusted_bluetooth_devices')),
             )),
           ),
         ),
