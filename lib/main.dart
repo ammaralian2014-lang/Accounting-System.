@@ -9649,13 +9649,16 @@ class _HomePageState extends State<HomePage> {
                         color: PdfColors.grey700,
                         width: .45,
                       ),
+                      // PDF Table lays out columns from left to right.
+                      // Reverse the cells so the first Arabic column (مسلسل)
+                      // appears at the right edge of the printed invoice.
                       columnWidths: {
-                        0: const pw.FlexColumnWidth(0.65),
-                        1: const pw.FlexColumnWidth(2.2),
+                        0: const pw.FlexColumnWidth(1.25),
+                        1: const pw.FlexColumnWidth(1.25),
                         2: const pw.FlexColumnWidth(0.8),
                         3: const pw.FlexColumnWidth(0.8),
-                        4: const pw.FlexColumnWidth(1.25),
-                        5: const pw.FlexColumnWidth(1.25),
+                        4: const pw.FlexColumnWidth(2.2),
+                        5: const pw.FlexColumnWidth(0.65),
                       },
                       children: [
                         pw.TableRow(
@@ -9664,12 +9667,12 @@ class _HomePageState extends State<HomePage> {
                           ),
                           children:
                               [
-                                    'مسلسل',
-                                    'الصنف',
-                                    'الكمية',
-                                    'الوحدة',
-                                    'سعر الوحدة',
                                     'القيمة',
+                                    'سعر الوحدة',
+                                    'الوحدة',
+                                    'الكمية',
+                                    'الصنف',
+                                    'مسلسل',
                                   ]
                                   .map(
                                     (label) => pw.Padding(
@@ -9691,12 +9694,12 @@ class _HomePageState extends State<HomePage> {
                           final i = entry.key;
                           final row = entry.value;
                           final values = [
-                            '${i + 1}',
-                            (row['name'] ?? 'صنف').toString(),
-                            (row['quantity'] ?? '').toString(),
-                            (row['unit'] ?? '').toString(),
-                            money(n(row['price'])),
                             money(n(row['total'])),
+                            money(n(row['price'])),
+                            (row['unit'] ?? '').toString(),
+                            (row['quantity'] ?? '').toString(),
+                            (row['name'] ?? 'صنف').toString(),
+                            '${i + 1}',
                           ];
                           return pw.TableRow(
                             children: values
