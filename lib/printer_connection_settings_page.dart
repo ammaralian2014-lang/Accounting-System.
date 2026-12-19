@@ -39,11 +39,9 @@ class _PrinterConnectionSettingsPageState
         ? 'thermal'
         : 'android';
     final storedPaper = s['invoicePaperSize']?.toString();
-    _paperSize = ['a4', 'a5', '58', '80'].contains(storedPaper)
-        ? storedPaper!
-        : (s['invoiceDefaultPrintFormat'] == 'a4'
-              ? 'a4'
-              : (s['invoicePaperWidth']?.toString() == '58' ? '58' : '80'));
+    _paperSize = _printMethod == 'thermal'
+        ? (storedPaper == '58' ? '58' : '80')
+        : (storedPaper == 'a5' ? 'a5' : 'a4');
     _connectionType =
         [
           'bluetooth',
@@ -156,8 +154,10 @@ class _PrinterConnectionSettingsPageState
       await widget.onSave({
         'invoicePrintMethod': _printMethod,
         'invoicePaperSize': _paperSize,
-        'invoiceDefaultPrintFormat': _paperSize == 'a4' ? 'a4' : 'roll',
-        if (_paperSize == '58' || _paperSize == '80')
+        'invoiceDefaultPrintFormat': _printMethod == 'android'
+            ? _paperSize
+            : 'roll',
+        if (_printMethod == 'thermal')
           'invoicePaperWidth': int.parse(_paperSize),
         'invoicePrinterType': _connectionType,
         'invoicePrinterName': _printerName,
@@ -207,16 +207,21 @@ class _PrinterConnectionSettingsPageState
             const SizedBox(height: 20),
             DropdownButtonFormField<String>(
               initialValue: _paperSize,
-              decoration: const InputDecoration(
-                labelText: 'قياس الورق الافتراضي',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: _printMethod == 'thermal'
+                    ? 'عرض ورق الطابعة الحرارية'
+                    : 'مقاس الورق الافتراضي عبر أندرويد',
+                border: const OutlineInputBorder(),
               ),
-              items: const [
-                DropdownMenuItem(value: 'a4', child: Text('A4')),
-                DropdownMenuItem(value: 'a5', child: Text('A5')),
-                DropdownMenuItem(value: '58', child: Text('حراري 58 مم')),
-                DropdownMenuItem(value: '80', child: Text('حراري 80 مم')),
-              ],
+              items: _printMethod == 'thermal'
+                  ? const [
+                      DropdownMenuItem(value: '58', child: Text('حراري 58 مم')),
+                      DropdownMenuItem(value: '80', child: Text('حراري 80 مم')),
+                    ]
+                  : const [
+                      DropdownMenuItem(value: 'a4', child: Text('A4')),
+                      DropdownMenuItem(value: 'a5', child: Text('A5')),
+                    ],
               onChanged: (value) {
                 if (value != null) setState(() => _paperSize = value);
               },
