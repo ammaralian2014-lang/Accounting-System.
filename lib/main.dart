@@ -9036,15 +9036,35 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         actions: [
-          if (keyName == 'sales')
-            FilledButton.icon(
+          if (keyName == 'sales') ...[
+            OutlinedButton.icon(
               onPressed: () => printSalesInvoice(
                 invoice,
                 a4Pdf: settings['invoiceDefaultPrintFormat'] == 'a4',
               ),
-              icon: const Icon(Icons.print),
-              label: const Text('طباعة الفاتورة'),
+              icon: const Icon(Icons.preview),
+              label: const Text('معاينة قبل الطباعة'),
             ),
+            if (settings['invoicePrintMethod'] != 'thermal')
+              FilledButton.icon(
+                onPressed: () async {
+                  try {
+                    final bytes = await buildSalesInvoicePdf(
+                      invoice,
+                      a4Pdf: settings['invoiceDefaultPrintFormat'] == 'a4',
+                    );
+                    await Printing.layoutPdf(
+                      onLayout: (_) async => bytes,
+                      name: 'invoice_${invoice['invoiceNumber'] ?? ''}.pdf',
+                    );
+                  } catch (error) {
+                    msg('تعذرت الطباعة عبر أندرويد: $error');
+                  }
+                },
+                icon: const Icon(Icons.print),
+                label: const Text('طباعة عبر أندرويد'),
+              ),
+          ],
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('إغلاق'),
