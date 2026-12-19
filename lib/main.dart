@@ -9516,6 +9516,14 @@ class _HomePageState extends State<HomePage> {
                         onTap: _showLicenseActivation,
                       ),
               ),
+              ListTile(
+                leading: const Icon(Icons.logout, color: Colors.red),
+                title: const Text('تسجيل الخروج', style: TextStyle(color: Colors.red)),
+                onTap: () {
+                  _scaffoldKey.currentState?.closeDrawer();
+                  authLockSignal.value++;
+                },
+              ),
             ],
           ),
         ),
