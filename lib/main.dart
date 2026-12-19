@@ -9494,26 +9494,55 @@ class _HomePageState extends State<HomePage> {
     final timeText = invoice['createdAt'] == null
         ? '--:--'
         : '${created.hour.toString().padLeft(2, '0')}:${created.minute.toString().padLeft(2, '0')}';
+    String invoiceTokenText(String template) => template
+        .replaceAll('{اسم النشاط التجاري}', (settings['storeName'] ?? 'اسم النشاط التجاري').toString())
+        .replaceAll('{الهاتف}', (settings['storePhone'] ?? '').toString())
+        .replaceAll('{العنوان}', (settings['storeAddress'] ?? '').toString())
+        .replaceAll('{السجل التجاري}', (settings['storeCommercialRegister'] ?? '').toString())
+        .replaceAll('{الرقم الضريبي}', (settings['storeTaxNumber'] ?? '').toString())
+        .replaceAll('{بيانات أخرى}', (settings['storeOtherDetails'] ?? '').toString())
+        .replaceAll('{رقم الفاتورة}', (invoice['invoiceNumber'] ?? '-').toString())
+        .replaceAll('{التاريخ}', dateText)
+        .replaceAll('{الوقت}', timeText)
+        .replaceAll('{اسم الزبون}', (invoice['party'] ?? '-').toString());
+    PdfColor invoiceConfigColor(dynamic value, PdfColor fallback) {
+      try {
+        final hex = value.toString().replaceAll('#', '').trim();
+        final parsed = int.parse(hex, radix: 16);
+        return PdfColor(((parsed >> 16) & 255) / 255,
+            ((parsed >> 8) & 255) / 255, (parsed & 255) / 255);
+      } catch (_) {
+        return fallback;
+      }
+    }
+    final invoiceHeader = settings['invoicePrintHeader'] is Map
+        ? Map<String, dynamic>.from(settings['invoicePrintHeader'] as Map)
+        : <String, dynamic>{};
+    final invoiceHeaderText = invoiceTokenText(
+      (invoiceHeader['content'] ??
+              '{اسم النشاط التجاري}\\nالهاتف: {الهاتف}\\nالعنوان: {العنوان}\\nالسجل التجاري: {السجل التجاري}\\nالرقم الضريبي: {الرقم الضريبي}\\n{بيانات أخرى}')
+          .toString(),
+    ).split('\\n').where((line) => line.trim().isNotEmpty).join('\\n');
+    final invoiceHeaderSize = a4Pdf
+        ? a4FontSize
+        : ((invoiceHeader['fontSize'] as num?)?.toDouble() ?? smallSize)
+              .clamp(5.0, 20.0).toDouble();
+    final invoiceHeaderAlignment = (invoiceHeader['alignment'] ?? 'وسط').toString();
+    final invoiceHeaderColor = invoiceConfigColor(
+      invoiceHeader['color'] ?? '#666666', PdfColors.grey700);
     final ending = settings['invoicePrintEnding'] is Map
         ? Map<String, dynamic>.from(settings['invoicePrintEnding'] as Map)
         : <String, dynamic>{};
-    final endingText =
-        (ending['content'] ?? 'شكراً لثقتكم بـ{اسم النشاط التجاري}')
-            .toString()
-            .replaceAll(
-              '{اسم النشاط التجاري}',
-              (settings['storeName'] ?? 'اسم النشاط التجاري').toString(),
-            )
-            .replaceAll('{الهاتف}', (settings['storePhone'] ?? '').toString())
-            .replaceAll(
-              '{العنوان}',
-              (settings['storeAddress'] ?? '').toString(),
-            );
+    final endingText = invoiceTokenText(
+      (ending['content'] ?? 'شكراً لثقتكم بـ{اسم النشاط التجاري}').toString(),
+    );
     final endingSize = a4Pdf
         ? a4FontSize
         : ((ending['fontSize'] as num?)?.toDouble() ?? 10.0)
-              .clamp(7.0, 16.0)
-              .toDouble();
+              .clamp(7.0, 16.0).toDouble();
+    final endingAlignment = (ending['alignment'] ?? 'وسط').toString();
+    final endingColor = invoiceConfigColor(
+      ending['color'] ?? '#222222', PdfColors.grey900);
     doc.addPage(
       pw.MultiPage(
         pageFormat: selectedPaper == 'a4'
@@ -9538,70 +9567,27 @@ class _HomePageState extends State<HomePage> {
                       ? a4CrossAlignment
                       : pw.CrossAxisAlignment.stretch,
                   children: [
-                    pw.Center(
+                    pw.Container(
+                      width: a4Pdf ? 420 : paperWidth - (margin * 2),
+                      alignment: invoiceHeaderAlignment == 'يمين'
+                          ? pw.Alignment.centerRight
+                          : invoiceHeaderAlignment == 'يسار'
+                          ? pw.Alignment.centerLeft
+                          : pw.Alignment.center,
                       child: pw.Text(
-                        (settings['storeName'] ?? 'اسم النشاط التجاري')
-                            .toString(),
-                        textAlign: pw.TextAlign.center,
+                        invoiceHeaderText,
+                        textAlign: invoiceHeaderAlignment == 'يمين'
+                            ? pw.TextAlign.right
+                            : invoiceHeaderAlignment == 'يسار'
+                            ? pw.TextAlign.left
+                            : pw.TextAlign.center,
                         style: pw.TextStyle(
                           font: font,
-                          fontSize: storeTitleSize,
-                          fontWeight: pw.FontWeight.bold,
+                          fontSize: invoiceHeaderSize,
+                          color: invoiceHeaderColor,
                         ),
                       ),
                     ),
-                    if ((settings['storeAddress'] ?? '')
-                        .toString()
-                        .trim()
-                        .isNotEmpty)
-                      pw.Center(
-                        child: pw.Text(
-                          settings['storeAddress'].toString(),
-                          textAlign: pw.TextAlign.center,
-                          style: pw.TextStyle(font: font, fontSize: smallSize),
-                        ),
-                      ),
-                    if ((settings['storePhone'] ?? '')
-                        .toString()
-                        .trim()
-                        .isNotEmpty)
-                      pw.Center(
-                        child: pw.Text(
-                          'الهاتف: ${settings['storePhone']}',
-                          style: pw.TextStyle(font: font, fontSize: smallSize),
-                        ),
-                      ),
-                    if ((settings['storeCommercialRegister'] ?? '')
-                        .toString()
-                        .trim()
-                        .isNotEmpty)
-                      pw.Center(
-                        child: pw.Text(
-                          'السجل التجاري: ${settings['storeCommercialRegister']}',
-                          style: pw.TextStyle(font: font, fontSize: smallSize),
-                        ),
-                      ),
-                    if ((settings['storeTaxNumber'] ?? '')
-                        .toString()
-                        .trim()
-                        .isNotEmpty)
-                      pw.Center(
-                        child: pw.Text(
-                          'الرقم الضريبي: ${settings['storeTaxNumber']}',
-                          style: pw.TextStyle(font: font, fontSize: smallSize),
-                        ),
-                      ),
-                    if ((settings['storeOtherDetails'] ?? '')
-                        .toString()
-                        .trim()
-                        .isNotEmpty)
-                      pw.Center(
-                        child: pw.Text(
-                          settings['storeOtherDetails'].toString(),
-                          textAlign: pw.TextAlign.center,
-                          style: pw.TextStyle(font: font, fontSize: smallSize),
-                        ),
-                      ),
                     pw.Divider(thickness: .7),
                     pw.Row(
                       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -9758,14 +9744,23 @@ class _HomePageState extends State<HomePage> {
                     ),
                     pw.Divider(thickness: .7),
                     pw.SizedBox(height: 5),
-                    pw.Center(
+                    pw.Container(
+                      alignment: endingAlignment == 'يمين'
+                          ? pw.Alignment.centerRight
+                          : endingAlignment == 'يسار'
+                          ? pw.Alignment.centerLeft
+                          : pw.Alignment.center,
                       child: pw.Text(
                         endingText,
-                        textAlign: pw.TextAlign.center,
+                        textAlign: endingAlignment == 'يمين'
+                            ? pw.TextAlign.right
+                            : endingAlignment == 'يسار'
+                            ? pw.TextAlign.left
+                            : pw.TextAlign.center,
                         style: pw.TextStyle(
                           font: font,
                           fontSize: endingSize,
-                          color: PdfColors.grey900,
+                          color: endingColor,
                         ),
                       ),
                     ),
