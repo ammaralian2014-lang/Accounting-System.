@@ -9801,6 +9801,8 @@ class _HomePageState extends State<HomePage> {
                                       style: pw.TextStyle(
                                         font: font,
                                         fontSize: tableSize,
+                                        color: invoiceBodyColor,
+                                        fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal,
                                       ),
                                     ),
                                   ),
@@ -9832,8 +9834,9 @@ class _HomePageState extends State<HomePage> {
                       money(previous + total),
                       totalsSize,
                       bold: true,
+                      color: invoiceBodyColor,
                     ),
-                    _receiptTotalLine(font, 'المدفوع', money(paid), totalsSize),
+                    _receiptTotalLine(font, 'المدفوع', money(paid), totalsSize, color: invoiceBodyColor),
                     _receiptTotalLine(
                       font,
                       'الباقي من الفاتورة',
@@ -10056,9 +10059,7 @@ class _HomePageState extends State<HomePage> {
   }) async {
     var selectedPaper = a4Pdf
         ? 'a4'
-        : (settings['invoicePaperSize']?.toString() ??
-              settings['invoicePaperWidth']?.toString() ??
-              '80');
+        : (settings['invoicePaperSize']?.toString() ?? '80');
     if (!['a4', 'a5', '58', '80'].contains(selectedPaper)) {
       selectedPaper = '80';
     }
