@@ -9731,6 +9731,8 @@ class _HomePageState extends State<HomePage> {
           builder: (context, setPreviewState) => Scaffold(
             backgroundColor: const Color(0xFFE5E5E5),
             appBar: AppBar(
+              backgroundColor: const Color(0xFF171717),
+              foregroundColor: Colors.white,
               title: const Text('معاينة وتصدير الفاتورة'),
               centerTitle: true,
             ),
@@ -9775,6 +9777,13 @@ class _HomePageState extends State<HomePage> {
                 }
               },
               pdfFileName: invoiceName,
+              actionBarTheme: const PdfActionBarTheme(
+                backgroundColor: Color(0xFF805B08),
+                iconColor: Colors.white,
+                height: 64,
+                elevation: 0,
+                alignment: WrapAlignment.spaceAround,
+              ),
               actions: [
                 IconButton(
                   tooltip: 'حفظ PDF',
