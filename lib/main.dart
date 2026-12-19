@@ -301,7 +301,13 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _touch();
   }
 
-  Future<void> _login() async {
+  Future<void> _login({bool freeTrial = false}) async {
+    if (!permanentLicenseActive.value && !freeTrial) {
+      if (mounted) {
+        setState(() => _error = 'أدخل رمز التنشيط أو جرّب النسخة التجريبية.');
+      }
+      return;
+    }
     final accounts = await _accounts();
     final username = _user.text.trim().toLowerCase();
     Map<String, dynamic>? account;
@@ -411,8 +417,20 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           if (_licenseMessage.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_licenseMessage, style: TextStyle(color: permanentLicenseActive.value ? Colors.green : Colors.orange))),
           if (permanentLicenseActive.value) const Text('النسخة الدائمة مفعّلة على هذا الجهاز', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
           if (_error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error, style: const TextStyle(color: Colors.red))),
-          const SizedBox(height: 18), SizedBox(width: double.infinity, child: FilledButton(onPressed: setup ? _setupManager : _login, child: Text(setup ? 'إنشاء الحساب' : 'دخول'))),
-          if (!setup) const Padding(padding: EdgeInsets.only(top: 14), child: Text('يتم قفل التطبيق تلقائياً بعد 5 دقائق من عدم الاستخدام.', style: TextStyle(color: Colors.grey, fontSize: 12))),
+          const SizedBox(height: 18),
+          SizedBox(width: double.infinity, child: FilledButton(onPressed: setup ? _setupManager : _login, child: Text(setup ? 'إنشاء الحساب' : 'دخول'))),
+          if (!setup) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _login(freeTrial: true),
+                icon: const Icon(Icons.play_circle_outline),
+                label: const Text('تجربة مجانية دون تنشيط'),
+              ),
+            ),
+            const Padding(padding: EdgeInsets.only(top: 14), child: Text('يتم قفل التطبيق تلقائياً بعد 5 دقائق من عدم الاستخدام.', style: TextStyle(color: Colors.grey, fontSize: 12))),
+          ],
         ])))))))));
   }
 }
