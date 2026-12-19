@@ -35,6 +35,24 @@ void main() {
     });
   });
 
+  group('SyncPairingPolicy pending pairing cancellation', () {
+    test('requires the same live device ID and Bluetooth address', () {
+      bool valid({String? deviceId = 'device-1', String? address = 'AA:BB'}) =>
+          SyncPairingPolicy.isPendingPairingStillValid(
+            expectedDeviceId: 'device-1',
+            activeDeviceId: deviceId,
+            expectedAddress: 'AA:BB',
+            activeAddress: address,
+          );
+
+      expect(valid(), isTrue);
+      expect(valid(deviceId: null), isFalse);
+      expect(valid(deviceId: 'other-device'), isFalse);
+      expect(valid(address: null), isFalse);
+      expect(valid(address: 'CC:DD'), isFalse);
+    });
+  });
+
   group('SyncPairingPolicy authorization', () {
     test(
       'accepts trusted reconnect only with matching manager, workspace and token',
