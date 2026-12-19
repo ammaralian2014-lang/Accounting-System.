@@ -9918,13 +9918,15 @@ class _HomePageState extends State<HomePage> {
 
     final compact = paperSize == '58';
     final rows = (invoice['rows'] as List? ?? const []);
-    final rollHeightMm = 85.0 + rows.fold<double>(0, (sum, row) {
-      final item = row is Map ? row : const <String, dynamic>{};
-      final nameLength = (item['name'] ?? '').toString().length;
-      return sum +
-          12.0 +
-          (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
-    });
+    final rollHeightMm =
+        85.0 +
+        rows.fold<double>(0, (sum, row) {
+          final item = row is Map ? row : const <String, dynamic>{};
+          final nameLength = (item['name'] ?? '').toString().length;
+          return sum +
+              12.0 +
+              (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
+        });
     final margin = (compact ? 4.0 : 6.0) * PdfPageFormat.mm;
     return PdfPageFormat(
       (compact ? 58.0 : 80.0) * PdfPageFormat.mm,
@@ -9952,10 +9954,8 @@ class _HomePageState extends State<HomePage> {
         // Keep the paper size selected in the app as the source of truth.
         // Re-layout from the Android dialog could silently replace it.
         dynamicLayout: false,
-        onLayout: (_) async => buildSalesInvoicePdf(
-          invoice,
-          paperSize: selectedPaper,
-        ),
+        onLayout: (_) async =>
+            buildSalesInvoicePdf(invoice, paperSize: selectedPaper),
       );
     } catch (error) {
       msg('تعذرت الطباعة عبر أندرويد: $error');
