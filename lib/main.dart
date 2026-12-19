@@ -9806,9 +9806,8 @@ class _HomePageState extends State<HomePage> {
 
     try {
       if (connection != 'usb' && address.isEmpty) {
-        throw Exception(
-          'عنوان الطابعة غير محفوظ. افتح إعدادات الطابعة وحدد الجهاز.',
-        );
+        msg('الرجاء الاتصال بالطابعة الحرارية ثم المحاولة مرة أخرى.');
+        return;
       }
 
       bool connected;
