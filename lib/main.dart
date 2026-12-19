@@ -986,15 +986,17 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                             style: TextStyle(fontSize: 12),
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: () => _login(freeTrial: true),
-                            icon: const Icon(Icons.play_circle_outline),
-                            label: const Text('تجربة مجانية دون تنشيط'),
+                        if (!permanentLicenseActive.value) ...[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: () => _login(freeTrial: true),
+                              icon: const Icon(Icons.play_circle_outline),
+                              label: const Text('تجربة مجانية دون تنشيط'),
+                            ),
                           ),
-                        ),
+                        ],
                         const Padding(
                           padding: EdgeInsets.only(top: 14),
                           child: Text(
