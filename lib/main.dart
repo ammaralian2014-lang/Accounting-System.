@@ -3707,7 +3707,7 @@ class _HomePageState extends State<HomePage> {
         }
       }
       setState(() {
-        data[key].removeAt(index);
+        data[key]!.removeAt(index);
         _appendAudit(
           'حذف',
           key,
