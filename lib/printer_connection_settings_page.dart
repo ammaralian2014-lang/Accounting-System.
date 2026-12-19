@@ -196,7 +196,7 @@ class _PrinterConnectionSettingsPageState
             ),
             const SizedBox(height: 8),
             DropdownButtonFormField<String>(
-              value: _printMethod,
+              initialValue: _printMethod,
               decoration: const InputDecoration(
                 labelText: 'طريقة الطباعة',
                 border: OutlineInputBorder(),
