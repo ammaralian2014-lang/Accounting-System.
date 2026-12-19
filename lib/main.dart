@@ -96,6 +96,8 @@ class ResponsiveDataTable extends StatelessWidget {
 
 const Duration _sessionIdleLimit = Duration(minutes: 5);
 const String _accountsStorageKey = 'business_account_users_v1';
+const String _savedLoginUsernameKey = 'business_saved_login_username_v1';
+const String _rememberLoginKey = 'business_remember_login_v1';
 const String _licensePublicKeyB64 = String.fromEnvironment('LICENSE_PUBLIC_KEY_B64');
 const String _licenseStorageKey = 'business_account_permanent_license_v1';
 const String _licenseAppId = 'business_accounting_system';
@@ -196,6 +198,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   bool _showManagerPass = false;
   bool _showManagerPass2 = false;
   bool _showLoginPass = false;
+  bool _rememberLogin = false;
   String _deviceId = '';
   bool _activating = false;
   String _licenseMessage = '';
@@ -238,8 +241,36 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       await _licenseSecureStorage.delete(key: _licenseStorageKey);
     }
     final accounts = prefs.getStringList(_accountsStorageKey) ?? [];
+    final savedUsername = prefs.getString(_savedLoginUsernameKey) ?? '';
+    final rememberLogin = prefs.getBool(_rememberLoginKey) ?? false;
+    Map<String, dynamic>? rememberedAccount;
+    if (rememberLogin && savedUsername.isNotEmpty) {
+      for (final raw in accounts) {
+        try {
+          final candidate = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+          if (candidate['username'] == savedUsername && candidate['active'] != false) {
+            rememberedAccount = candidate;
+            break;
+          }
+        } catch (_) {}
+      }
+    }
     if (!mounted) return;
-    setState(() { _configured = accounts.isNotEmpty; _loading = false; });
+    setState(() {
+      _configured = accounts.isNotEmpty;
+      _user.text = savedUsername;
+      _rememberLogin = rememberLogin && rememberedAccount != null;
+      _unlocked = rememberedAccount != null;
+      _loading = false;
+    });
+    if (rememberedAccount != null) {
+      authenticatedRole.value = rememberedAccount['role']?.toString() ?? 'employee';
+      authenticatedUsername.value = savedUsername;
+      final rawPermissions = rememberedAccount['permissions'];
+      employeeAllowedPages.value = rawPermissions is List
+          ? rawPermissions.map((e) => int.tryParse(e.toString())).whereType<int>().toSet()
+          : (authenticatedRole.value == 'manager' ? _pagePermissionLabels.keys.toSet() : {..._defaultEmployeePages});
+    }
   }
 
   Future<List<Map<String, dynamic>>> _accounts() async {
@@ -320,6 +351,9 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       return;
     }
     if (!mounted) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_savedLoginUsernameKey, username);
+    await prefs.setBool(_rememberLoginKey, _rememberLogin);
     setState(() { _unlocked = true; _error = ''; _pass.clear(); });
     authenticatedRole.value = account['role']?.toString() ?? 'employee';
     authenticatedUsername.value = username;
@@ -333,12 +367,13 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   void _touch() {
     if (!_unlocked) return;
     _idleTimer?.cancel();
+    if (_rememberLogin) return;
     _idleTimer = Timer(_sessionIdleLimit, _lock);
   }
 
   void _lock() {
     _idleTimer?.cancel();
-    if (!mounted || !_unlocked) return;
+    if (_rememberLogin || !mounted || !_unlocked) return;
     setState(() { _unlocked = false; _pass.clear(); _error = ''; });
     authenticatedUsername.value = '';
   }
@@ -352,7 +387,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.resumed) {
       final at = _backgroundAt;
       _backgroundAt = null;
-      if (at != null && DateTime.now().difference(at) >= _sessionIdleLimit) _lock();
+      if (!_rememberLogin && at != null && DateTime.now().difference(at) >= _sessionIdleLimit) _lock();
       else _touch();
     }
   }
@@ -397,9 +432,18 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
             const SizedBox(height: 12), TextField(controller: _managerPass, obscureText: !_showManagerPass, decoration: _dec('كلمة مرور المدير').copyWith(suffixIcon: IconButton(tooltip: _showManagerPass ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور', onPressed: () => setState(() => _showManagerPass = !_showManagerPass), icon: Icon(_showManagerPass ? Icons.visibility_off : Icons.visibility)))),
             const SizedBox(height: 12), TextField(controller: _managerPass2, obscureText: !_showManagerPass2, decoration: _dec('تأكيد كلمة المرور').copyWith(suffixIcon: IconButton(tooltip: _showManagerPass2 ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور', onPressed: () => setState(() => _showManagerPass2 = !_showManagerPass2), icon: Icon(_showManagerPass2 ? Icons.visibility_off : Icons.visibility)))),
           ] else ...[
-            TextField(controller: _user, decoration: _dec('اسم المستخدم'), textInputAction: TextInputAction.next),
+            TextField(
+              controller: _user,
+              decoration: _dec('اسم المستخدم'),
+              textInputAction: TextInputAction.next,
+              onChanged: (value) async {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setString(_savedLoginUsernameKey, value.trim().toLowerCase());
+              },
+            ),
             const SizedBox(height: 12), TextField(controller: _pass, obscureText: !_showLoginPass, decoration: _dec('كلمة المرور').copyWith(suffixIcon: IconButton(tooltip: _showLoginPass ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور', onPressed: () => setState(() => _showLoginPass = !_showLoginPass), icon: Icon(_showLoginPass ? Icons.visibility_off : Icons.visibility))), onSubmitted: (_) => _login()),
           ],
+          if (!permanentLicenseActive.value) ...[
           const Divider(height: 28),
           Row(children: [
             const Expanded(child: Text('معرّف الجهاز للتنشيط', style: TextStyle(fontWeight: FontWeight.w600))),
@@ -415,7 +459,27 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
             label: const Text('تنشيط النسخة الدائمة'),
           )),
           if (_licenseMessage.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_licenseMessage, style: TextStyle(color: permanentLicenseActive.value ? Colors.green : Colors.orange))),
+          ],
           if (permanentLicenseActive.value) const Text('النسخة الدائمة مفعّلة على هذا الجهاز', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
+          if (!setup) CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _rememberLogin,
+            onChanged: (value) async {
+              final enabled = value == true;
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setBool(_rememberLoginKey, enabled);
+              if (!mounted) return;
+              setState(() => _rememberLogin = enabled);
+              if (enabled) {
+                setState(() => _error = 'تنبيه: سيبقى التطبيق مفتوحاً دون قفل تلقائي بعد 5 دقائق.');
+              } else {
+                setState(() => _error = 'سيُطلب تسجيل الدخول مجدداً بعد 5 دقائق من عدم الاستخدام.');
+              }
+            },
+            title: const Text('تذكر بيانات تسجيل الدخول'),
+            subtitle: const Text('عند التفعيل لن يُقفل التطبيق تلقائياً بعد 5 دقائق، وسيبقى الحساب مسجلاً حتى إغلاق التطبيق.'),
+            controlAffinity: ListTileControlAffinity.leading,
+          ),
           if (_error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error, style: const TextStyle(color: Colors.red))),
           const SizedBox(height: 18),
           SizedBox(width: double.infinity, child: FilledButton(onPressed: setup ? _setupManager : _login, child: Text(setup ? 'إنشاء الحساب' : 'دخول'))),
