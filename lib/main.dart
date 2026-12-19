@@ -201,6 +201,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   bool _showManagerPass2 = false;
   bool _showLoginPass = false;
   bool _rememberLogin = false;
+  bool _showCreateAccountOptions = false;
+  String _newAccountRole = 'manager';
   String _deviceId = '';
   bool _activating = false;
   String _licenseMessage = '';
@@ -309,14 +311,116 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       setState(() => _error = 'أدخل اسم مستخدم وكلمة مرور من 6 أحرف على الأقل، وتأكد من تطابق كلمتي المرور.');
       return;
     }
+    final existingAccounts = await _accounts();
+    if (existingAccounts.any((account) => account['username']?.toString() == username)) {
+      if (mounted) setState(() => _error = 'اسم المستخدم مستخدم مسبقاً. اختر اسماً آخر.');
+      return;
+    }
     final salt = _newPasswordSalt();
-    await _saveAccounts([{'username': username, 'passwordSalt': salt, 'passwordHash': _passwordDigest(password, salt), 'role': 'manager', 'active': true}]);
+    await _saveAccounts([...existingAccounts, {'username': username, 'passwordSalt': salt, 'passwordHash': _passwordDigest(password, salt), 'role': 'manager', 'active': true, 'workspaceId': 'workspace_$username'}]);
     if (!mounted) return;
     setState(() { _configured = true; _unlocked = true; _error = ''; });
     authenticatedRole.value = 'manager';
     authenticatedUsername.value = username;
     employeeAllowedPages.value = _pagePermissionLabels.keys.toSet();
     _touch();
+  }
+
+  Future<void> _showCreateAccountDialog(String role) async {
+    final usernameController = TextEditingController();
+    final passwordController = TextEditingController();
+    final confirmController = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    final created = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: Text(role == 'manager' ? 'إنشاء حساب مدير' : 'إنشاء حساب موظف'),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: usernameController,
+                  decoration: const InputDecoration(labelText: 'اسم المستخدم'),
+                  textDirection: TextDirection.ltr,
+                  textAlign: TextAlign.left,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  validator: (value) => value == null || value.trim().isEmpty ? 'أدخل اسم المستخدم' : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: passwordController,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'كلمة المرور'),
+                  validator: (value) => value == null || value.length < 6 ? 'كلمة المرور 6 أحرف على الأقل' : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: confirmController,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور'),
+                  validator: (value) => value != passwordController.text ? 'كلمتا المرور غير متطابقتين' : null,
+                ),
+                if (role == 'employee')
+                  const Padding(
+                    padding: EdgeInsets.only(top: 10),
+                    child: Text('بعد إنشاء الحساب، اطلب من مدير النشاط الموافقة على ربط جهازك عبر المزامنة.', style: TextStyle(fontSize: 12)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: () {
+                if (formKey.currentState?.validate() != true) return;
+                Navigator.pop(dialogContext, {
+                  'username': usernameController.text.trim().toLowerCase(),
+                  'password': passwordController.text,
+                });
+              },
+              child: const Text('إنشاء'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (created == null) {
+      usernameController.dispose(); passwordController.dispose(); confirmController.dispose();
+      return;
+    }
+    final accounts = await _accounts();
+    final username = created['username']!;
+    if (accounts.any((account) => account['username']?.toString() == username)) {
+      if (mounted) setState(() => _error = 'اسم المستخدم مستخدم مسبقاً. اختر اسماً آخر.');
+    } else {
+      final salt = _newPasswordSalt();
+      final account = <String, dynamic>{
+        'username': username,
+        'passwordSalt': salt,
+        'passwordHash': _passwordDigest(created['password']!, salt),
+        'role': role,
+        'active': true,
+        if (role == 'manager') 'workspaceId': 'workspace_$username',
+        if (role == 'employee') 'permissions': [..._defaultEmployeePages],
+      };
+      await _saveAccounts([...accounts, account]);
+      if (mounted) {
+        setState(() {
+          _user.text = username;
+          _pass.clear();
+          _error = role == 'manager'
+              ? 'تم إنشاء حساب المدير. أدخل كلمة المرور لتسجيل الدخول.'
+              : 'تم إنشاء حساب الموظف. بعد تسجيل الدخول اطلب من المدير الموافقة على ربط جهازك.';
+          _showCreateAccountOptions = false;
+        });
+      }
+    }
+    usernameController.dispose(); passwordController.dispose(); confirmController.dispose();
   }
 
   Future<void> _login({bool freeTrial = false}) async {
@@ -419,7 +523,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     if (_unlocked) {
       return Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => _touch(), child: widget.child);
     }
-    final setup = !_configured;
+    const setup = false;
     return Directionality(textDirection: TextDirection.rtl, child: Scaffold(
       body: Center(child: SingleChildScrollView(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420), child: Padding(
         padding: const EdgeInsets.all(24), child: Card(child: Padding(padding: const EdgeInsets.all(22), child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -497,18 +601,47 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           if (_error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error, style: const TextStyle(color: Colors.red))),
           const SizedBox(height: 18),
           SizedBox(width: double.infinity, child: FilledButton(onPressed: setup ? _setupManager : _login, child: Text(setup ? 'إنشاء الحساب' : 'دخول'))),
-          if (!setup) ...[
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () => _login(freeTrial: true),
-                icon: const Icon(Icons.play_circle_outline),
-                label: const Text('تجربة مجانية دون تنشيط'),
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: () => setState(() => _showCreateAccountOptions = !_showCreateAccountOptions),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+            ),
+            child: const Text('إنشاء حساب جديد', style: TextStyle(fontSize: 12)),
+          ),
+          if (_showCreateAccountOptions) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.center,
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 14,
+                children: [
+                  TextButton(
+                    onPressed: () => _showCreateAccountDialog('manager'),
+                    child: const Text('إنشاء حساب مدير', style: TextStyle(fontSize: 12)),
+                  ),
+                  TextButton(
+                    onPressed: () => _showCreateAccountDialog('employee'),
+                    child: const Text('إنشاء حساب موظف', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
               ),
             ),
-            const Padding(padding: EdgeInsets.only(top: 14), child: Text('يتم قفل التطبيق تلقائياً بعد 5 دقائق من عدم الاستخدام.', style: TextStyle(color: Colors.grey, fontSize: 12))),
           ],
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => _login(freeTrial: true),
+              icon: const Icon(Icons.play_circle_outline),
+              label: const Text('تجربة مجانية دون تنشيط'),
+            ),
+          ),
+          const Padding(padding: EdgeInsets.only(top: 14), child: Text('يتم قفل التطبيق تلقائياً بعد 5 دقائق من عدم الاستخدام.', style: TextStyle(color: Colors.grey, fontSize: 12))),
         ])))))))));
   }
 }
