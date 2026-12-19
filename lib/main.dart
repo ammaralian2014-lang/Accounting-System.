@@ -9761,28 +9761,17 @@ class _HomePageState extends State<HomePage> {
     bool bold = false,
   }) => pw.Padding(
     padding: const pw.EdgeInsets.symmetric(vertical: 1),
-    child: pw.Row(
-      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-      children: [
-        pw.Expanded(
-          child: pw.Text(
-            label,
-            style: pw.TextStyle(
-              font: font,
-              fontSize: size,
-              fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
-            ),
-          ),
+    child: pw.Align(
+      alignment: pw.Alignment.centerRight,
+      child: pw.Text(
+        '$label: $value',
+        textDirection: pw.TextDirection.rtl,
+        style: pw.TextStyle(
+          font: font,
+          fontSize: size,
+          fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
         ),
-        pw.Text(
-          value,
-          style: pw.TextStyle(
-            font: font,
-            fontSize: size,
-            fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
-          ),
-        ),
-      ],
+      ),
     ),
   );
 
