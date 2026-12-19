@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show File;
+import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
@@ -9054,9 +9055,10 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Future<void> printSalesInvoice(
+  Future<Uint8List> buildSalesInvoicePdf(
     Map<String, dynamic> invoice, {
     bool a4Pdf = false,
+    String? paperSize,
   }) async {
     final rows = (invoice['rows'] as List).whereType<Map>().toList();
     final total = rows.fold<double>(0.0, (sum, row) => sum + n(row['total']));
@@ -9095,11 +9097,11 @@ class _HomePageState extends State<HomePage> {
     final font = pw.Font.ttf(fontData);
     final doc = pw.Document();
     // PDF A4 has its own readable layout; thermal-roll dimensions remain unchanged.
-    final paperWidthMm =
-        (int.tryParse(settings['invoicePaperWidth']?.toString() ?? '') ?? 80) ==
-            58
-        ? 58.0
-        : 80.0;
+    final selectedPaper = paperSize ??
+        (a4Pdf ? 'a4' : (settings['invoicePaperSize']?.toString() ??
+            settings['invoicePaperWidth']?.toString() ?? '80'));
+    final paperWidthMm = selectedPaper == '58' ? 58.0 : 80.0;
+    a4Pdf = selectedPaper == 'a4';
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
     final compact = !a4Pdf && paperWidthMm == 58;
     final a4FontSize =
@@ -9165,8 +9167,10 @@ class _HomePageState extends State<HomePage> {
               .toDouble();
     doc.addPage(
       pw.MultiPage(
-        pageFormat: a4Pdf
+        pageFormat: selectedPaper == 'a4'
             ? PdfPageFormat.a4
+            : selectedPaper == 'a5'
+            ? PdfPageFormat.a5
             : PdfPageFormat(
                 paperWidth,
                 2000 * PdfPageFormat.mm,
@@ -9378,9 +9382,157 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
     );
-    await Printing.layoutPdf(
-      onLayout: (_) async => doc.save(),
-      name: 'invoice_${invoice['invoiceNumber'] ?? ''}.pdf',
+    return doc.save();
+  }
+
+  Future<void> printSalesInvoice(
+    Map<String, dynamic> invoice, {
+    bool a4Pdf = false,
+  }) async {
+    var selectedPaper = a4Pdf
+        ? 'a4'
+        : (settings['invoicePaperSize']?.toString() ??
+            settings['invoicePaperWidth']?.toString() ?? '80');
+    if (!['a4', 'a5', '58', '80'].contains(selectedPaper)) {
+      selectedPaper = '80';
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (previewContext) => StatefulBuilder(
+          builder: (context, setPreviewState) => Scaffold(
+            appBar: AppBar(
+              title: const Text('معاينة قبل الطباعة'),
+              actions: [
+                PopupMenuButton<String>(
+                  tooltip: 'تغيير قياس الورق للمعاينة فقط',
+                  initialValue: selectedPaper,
+                  onSelected: (value) => setPreviewState(() {
+                    selectedPaper = value;
+                  }),
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(value: 'a4', child: Text('A4')),
+                    PopupMenuItem(value: 'a5', child: Text('A5')),
+                    PopupMenuItem(value: '58', child: Text('حراري 58 مم')),
+                    PopupMenuItem(value: '80', child: Text('حراري 80 مم')),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Center(child: Text(selectedPaper.toUpperCase())),
+                  ),
+                ),
+              ],
+            ),
+            body: Column(
+              children: [
+                Expanded(
+                  child: PdfPreview(
+                    key: ValueKey(selectedPaper),
+                    build: (_) => buildSalesInvoicePdf(
+                      invoice,
+                      paperSize: selectedPaper,
+                    ),
+                    allowPrinting: false,
+                    allowSharing: false,
+                    canChangeOrientation: false,
+                    canChangePageFormat: false,
+                    pdfFileName:
+                        'invoice_${invoice['invoiceNumber'] ?? ''}.pdf',
+                  ),
+                ),
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: () async {
+                            try {
+                              final bytes = await buildSalesInvoicePdf(
+                                invoice,
+                                paperSize: selectedPaper,
+                              );
+                              await Printing.layoutPdf(
+                                onLayout: (_) async => bytes,
+                                name:
+                                    'invoice_${invoice['invoiceNumber'] ?? ''}.pdf',
+                              );
+                            } catch (error) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('تعذرت الطباعة: $error'),
+                                  ),
+                                );
+                              }
+                            }
+                          },
+                          icon: const Icon(Icons.print),
+                          label: const Text('طباعة عبر أندرويد'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            try {
+                              final bytes = await buildSalesInvoicePdf(
+                                invoice,
+                                paperSize: selectedPaper,
+                              );
+                              await FilePicker.platform.saveFile(
+                                dialogTitle: 'حفظ الفاتورة PDF',
+                                fileName:
+                                    'invoice_${invoice['invoiceNumber'] ?? ''}.pdf',
+                                bytes: bytes,
+                                type: FileType.custom,
+                                allowedExtensions: const ['pdf'],
+                              );
+                            } catch (error) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('تعذر حفظ PDF: $error')),
+                                );
+                              }
+                            }
+                          },
+                          icon: const Icon(Icons.save_alt),
+                          label: const Text('حفظ PDF'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            try {
+                              final bytes = await buildSalesInvoicePdf(
+                                invoice,
+                                paperSize: selectedPaper,
+                              );
+                              await Printing.sharePdf(
+                                bytes: bytes,
+                                filename:
+                                    'invoice_${invoice['invoiceNumber'] ?? ''}.pdf',
+                              );
+                            } catch (error) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('تعذرت مشاركة PDF: $error'),
+                                  ),
+                                );
+                              }
+                            }
+                          },
+                          icon: const Icon(Icons.share),
+                          label: const Text('مشاركة'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
