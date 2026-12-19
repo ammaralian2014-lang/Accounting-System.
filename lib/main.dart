@@ -16266,21 +16266,11 @@ class _HomePageState extends State<HomePage> {
       'alignment': 'وسط',
       'color': '#666666',
     });
-    final invoiceEnding = currentConfig('invoicePrintEnding', {
-      'content': 'شكراً لثقتكم بـ{اسم النشاط التجاري}',
-      'fontSize': 12.0,
-      'lineSpacing': 2.0,
-      'alignment': 'وسط',
-      'color': '#222222',
-    });
     final headerController = TextEditingController(
       text: header['content'].toString(),
     );
     final footerController = TextEditingController(
       text: footer['content'].toString(),
-    );
-    final invoiceEndingController = TextEditingController(
-      text: invoiceEnding['content'].toString(),
     );
     var headerSize = (header['fontSize'] as num).toDouble();
     var footerSize = (footer['fontSize'] as num).toDouble();
@@ -16288,39 +16278,12 @@ class _HomePageState extends State<HomePage> {
     var footerSpacing = (footer['lineSpacing'] as num).toDouble();
     var headerAlignment = header['alignment'].toString();
     var footerAlignment = footer['alignment'].toString();
-    var invoiceEndingSize = (invoiceEnding['fontSize'] as num).toDouble();
-    var invoiceEndingSpacing = (invoiceEnding['lineSpacing'] as num).toDouble();
-    var invoiceEndingAlignment = invoiceEnding['alignment'].toString();
     var headerColor = colors.values.contains(header['color'])
         ? header['color'].toString()
         : '#666666';
     var footerColor = colors.values.contains(footer['color'])
         ? footer['color'].toString()
         : '#666666';
-    var invoiceEndingColor = colors.values.contains(invoiceEnding['color'])
-        ? invoiceEnding['color'].toString()
-        : '#222222';
-    var invoicePaperWidth =
-        (int.tryParse(settings['invoicePaperWidth']?.toString() ?? '') ?? 80) ==
-            58
-        ? 58
-        : 80;
-    var invoiceDefaultPrintFormat =
-        settings['invoiceDefaultPrintFormat'] == 'a4' ? 'a4' : 'roll';
-    var invoiceA4FontSize =
-        (settings['invoiceA4FontSize'] as num?)?.toDouble() ?? 11.0;
-    final invoiceA4Style = currentConfig('invoiceA4Style', {
-      'alignment': 'يمين',
-      'lineSpacing': 1.0,
-      'bold': false,
-      'color': '#222222',
-    });
-    var invoiceA4Alignment = invoiceA4Style['alignment'].toString();
-    var invoiceA4Spacing = (invoiceA4Style['lineSpacing'] as num).toDouble();
-    var invoiceA4Bold = invoiceA4Style['bold'] == true;
-    var invoiceA4Color = colors.values.contains(invoiceA4Style['color'])
-        ? invoiceA4Style['color'].toString()
-        : '#222222';
 
     String previewText(String value) => value
         .replaceAll(
@@ -16591,191 +16554,6 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                   ),
-                  const Divider(height: 28),
-                  const Text(
-                    'إعدادات ورق الفاتورة',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<String>(
-                    initialValue: invoiceDefaultPrintFormat,
-                    decoration: const InputDecoration(
-                      labelText: 'صيغة الطباعة الافتراضية للفاتورة',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'roll', child: Text('رول حراري')),
-                      DropdownMenuItem(value: 'a4', child: Text('PDF بحجم A4')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null)
-                        refresh(() => invoiceDefaultPrintFormat = v);
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      const Text('حجم خط فاتورة A4'),
-                      const Spacer(),
-                      Text(invoiceA4FontSize.toStringAsFixed(0)),
-                    ],
-                  ),
-                  Slider(
-                    value: invoiceA4FontSize.clamp(9.0, 13.0).toDouble(),
-                    min: 9,
-                    max: 13,
-                    divisions: 4,
-                    onChanged: (v) => refresh(() => invoiceA4FontSize = v),
-                  ),
-                  const Text(
-                    'الافتراضي 11، مع تنسيق مضغوط للفاتورة لتقليل احتمال امتدادها إلى صفحة ثانية.',
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'تنسيقات نص فاتورة A4',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  alignmentDropdown(invoiceA4Alignment, (v) {
-                    if (v != null) refresh(() => invoiceA4Alignment = v);
-                  }),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      const Text('التباعد بين الأصناف'),
-                      const Spacer(),
-                      Text(invoiceA4Spacing.toStringAsFixed(1)),
-                    ],
-                  ),
-                  Slider(
-                    value: invoiceA4Spacing.clamp(0.0, 6.0).toDouble(),
-                    min: 0,
-                    max: 6,
-                    divisions: 12,
-                    onChanged: (v) => refresh(() => invoiceA4Spacing = v),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('خط غامق'),
-                    subtitle: const Text(
-                      'تطبيق الخط الغامق على تفاصيل الأصناف',
-                    ),
-                    value: invoiceA4Bold,
-                    onChanged: (v) => refresh(() => invoiceA4Bold = v),
-                  ),
-                  colorDropdown(invoiceA4Color, (v) {
-                    if (v != null) refresh(() => invoiceA4Color = v);
-                  }),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<int>(
-                    initialValue: invoicePaperWidth,
-                    decoration: const InputDecoration(
-                      labelText: 'عرض رول الطابعة',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 58, child: Text('58 مم')),
-                      DropdownMenuItem(value: 80, child: Text('80 مم')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) refresh(() => invoicePaperWidth = v);
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'نهاية الفاتورة',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: invoiceEndingController,
-                    onChanged: (_) => refresh(() {}),
-                    minLines: 1,
-                    maxLines: 4,
-                    decoration: const InputDecoration(
-                      labelText: 'عبارة نهاية الفاتورة',
-                      helperText:
-                          'مثال: شكراً لثقتكم بـ{اسم النشاط التجاري} — يمكنك استخدام {اسم النشاط التجاري} و{الهاتف} و{العنوان}',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      const Text('حجم الخط'),
-                      const Spacer(),
-                      Text('${invoiceEndingSize.toStringAsFixed(0)}'),
-                    ],
-                  ),
-                  Slider(
-                    value: invoiceEndingSize.clamp(8.0, 24.0).toDouble(),
-                    min: 8,
-                    max: 24,
-                    divisions: 16,
-                    onChanged: (v) => refresh(() => invoiceEndingSize = v),
-                  ),
-                  Row(
-                    children: [
-                      const Text('تباعد الأسطر'),
-                      const Spacer(),
-                      Text('${invoiceEndingSpacing.toStringAsFixed(0)}'),
-                    ],
-                  ),
-                  Slider(
-                    value: invoiceEndingSpacing.clamp(0.0, 12.0).toDouble(),
-                    min: 0,
-                    max: 12,
-                    divisions: 12,
-                    onChanged: (v) => refresh(() => invoiceEndingSpacing = v),
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: alignmentDropdown(invoiceEndingAlignment, (v) {
-                          if (v != null)
-                            refresh(() => invoiceEndingAlignment = v);
-                        }),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: colorDropdown(invoiceEndingColor, (v) {
-                          if (v != null) refresh(() => invoiceEndingColor = v);
-                        }),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Card(
-                    color: Theme.of(context).colorScheme.surface,
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Align(
-                        alignment: invoiceEndingAlignment == 'يمين'
-                            ? Alignment.centerRight
-                            : invoiceEndingAlignment == 'يسار'
-                            ? Alignment.centerLeft
-                            : Alignment.center,
-                        child: Text(
-                          previewText(invoiceEndingController.text),
-                          textAlign: invoiceEndingAlignment == 'يمين'
-                              ? TextAlign.right
-                              : invoiceEndingAlignment == 'يسار'
-                              ? TextAlign.left
-                              : TextAlign.center,
-                          style: TextStyle(
-                            fontSize: invoiceEndingSize,
-                            height: 1 + invoiceEndingSpacing / 14,
-                            color: Color(
-                              int.parse(
-                                'FF${invoiceEndingColor.substring(1)}',
-                                radix: 16,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -16801,30 +16579,11 @@ class _HomePageState extends State<HomePage> {
                   'alignment': footerAlignment,
                   'color': footerColor,
                 };
-                settings['invoicePaperWidth'] = invoicePaperWidth;
-                settings['invoiceDefaultPrintFormat'] =
-                    invoiceDefaultPrintFormat;
-                settings['invoiceA4FontSize'] = invoiceA4FontSize;
-                settings['invoiceA4Style'] = {
-                  'alignment': invoiceA4Alignment,
-                  'lineSpacing': invoiceA4Spacing,
-                  'bold': invoiceA4Bold,
-                  'color': invoiceA4Color,
-                };
-                settings['invoicePrintEnding'] = {
-                  'content': invoiceEndingController.text,
-                  'fontSize': invoiceEndingSize,
-                  'lineSpacing': invoiceEndingSpacing,
-                  'alignment': invoiceEndingAlignment,
-                  'color': invoiceEndingColor,
-                };
                 await saveData();
                 if (dialogContext.mounted) Navigator.pop(dialogContext);
                 if (mounted) setState(() {});
                 msg('تم حفظ تنسيقات الطباعة وعبارة نهاية الفاتورة');
               },
-              icon: const Icon(Icons.save),
-              label: const Text('حفظ التنسيق'),
             ),
           ],
         ),
