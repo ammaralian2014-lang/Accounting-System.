@@ -101,7 +101,7 @@ class _PrinterConnectionSettingsPageState
               if (!duplicate) {
                 setState(() {
                   _devices.add(device);
-                  _scanMessage = 'تم العثور على \${_devices.length} جهاز';
+                  _scanMessage = 'تم العثور على ${_devices.length} جهاز';
                 });
               }
             },
@@ -109,7 +109,7 @@ class _PrinterConnectionSettingsPageState
               if (!mounted) return;
               setState(() {
                 _scanning = false;
-                _scanMessage = 'تعذر إكمال البحث: \$error';
+                _scanMessage = 'تعذر إكمال البحث: $error';
               });
             },
             onDone: () {
@@ -118,7 +118,7 @@ class _PrinterConnectionSettingsPageState
                 _scanning = false;
                 _scanMessage = _devices.isEmpty
                     ? 'لم يتم العثور على طابعات. تأكد من اتصال الهاتف والطابعة بالشبكة نفسها.'
-                    : 'انتهى البحث. الأجهزة الظاهرة: \${_devices.length}';
+                    : 'انتهى البحث. الأجهزة الظاهرة: ${_devices.length}';
               });
             },
           );
@@ -126,7 +126,7 @@ class _PrinterConnectionSettingsPageState
       if (!mounted) return;
       setState(() {
         _scanning = false;
-        _scanMessage = 'تعذر بدء البحث: \$error';
+        _scanMessage = 'تعذر بدء البحث: $error';
       });
     }
   }
@@ -138,7 +138,7 @@ class _PrinterConnectionSettingsPageState
       _vendorId = device.vendorId ?? '';
       _productId = device.productId ?? '';
       _ipController.text = _printerAddress;
-      _scanMessage = 'تم اختيار \${device.name}';
+      _scanMessage = 'تم اختيار ${device.name}';
     });
   }
 
@@ -174,7 +174,7 @@ class _PrinterConnectionSettingsPageState
       if (mounted)
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('تعذر حفظ الإعدادات: \$error')));
+        ).showSnackBar(SnackBar(content: Text('تعذر حفظ الإعدادات: $error')));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -206,7 +206,7 @@ class _PrinterConnectionSettingsPageState
             ),
             const SizedBox(height: 20),
             DropdownButtonFormField<String>(
-              value: _paperSize,
+              initialValue: _paperSize,
               decoration: const InputDecoration(
                 labelText: 'قياس الورق الافتراضي',
                 border: OutlineInputBorder(),
@@ -229,7 +229,7 @@ class _PrinterConnectionSettingsPageState
               ),
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
-                value: _connectionType,
+                initialValue: _connectionType,
                 decoration: const InputDecoration(
                   labelText: 'الاتصال بالطابعة',
                   border: OutlineInputBorder(),
