@@ -9101,7 +9101,7 @@ class _HomePageState extends State<HomePage> {
         (a4Pdf ? 'a4' : (settings['invoicePaperSize']?.toString() ??
             settings['invoicePaperWidth']?.toString() ?? '80'));
     final paperWidthMm = selectedPaper == '58' ? 58.0 : 80.0;
-    a4Pdf = selectedPaper == 'a4';
+    a4Pdf = selectedPaper == 'a4' || selectedPaper == 'a5';
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
     final compact = !a4Pdf && paperWidthMm == 58;
     final a4FontSize =
