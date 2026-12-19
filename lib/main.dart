@@ -97,6 +97,8 @@ class ResponsiveDataTable extends StatelessWidget {
 }
 
 const Duration _sessionIdleLimit = Duration(minutes: 5);
+const String _autoLockEnabledKey = 'business_account_auto_lock_enabled_v1';
+final ValueNotifier<bool> autoLockEnabled = ValueNotifier<bool>(true);
 const String _accountsStorageKey = 'business_account_users_v1';
 const String _legacyAccountDataMigratedKey =
     'business_account_legacy_data_migrated_v1';
@@ -253,6 +255,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     authLockSignal.addListener(_externalLock);
     authLogoutSignal.addListener(_externalLogout);
+    autoLockEnabled.addListener(_autoLockSettingChanged);
     _loadAuth();
   }
 
@@ -291,6 +294,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     if (savedLicense != null && !validLicense) {
       await _licenseSecureStorage.delete(key: _licenseStorageKey);
     }
+    autoLockEnabled.value = prefs.getBool(_autoLockEnabledKey) ?? true;
     final savedUsername = prefs.getString(_savedLoginUsernameKey) ?? '';
     final rememberLogin = prefs.getBool(_rememberLoginKey) ?? false;
     final savedPassword = rememberLogin
@@ -685,8 +689,17 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _touch();
   }
 
+  void _autoLockSettingChanged() {
+    if (!autoLockEnabled.value) {
+      _idleTimer?.cancel();
+      _idleTimer = null;
+    } else {
+      _touch();
+    }
+  }
+
   void _touch() {
-    if (!_unlocked) return;
+    if (!_unlocked || !autoLockEnabled.value) return;
     _idleTimer?.cancel();
     _idleTimer = Timer(_sessionIdleLimit, _lock);
   }
@@ -730,7 +743,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.resumed) {
       final at = _backgroundAt;
       _backgroundAt = null;
-      if (at != null && DateTime.now().difference(at) >= _sessionIdleLimit)
+      if (autoLockEnabled.value && at != null &&
+          DateTime.now().difference(at) >= _sessionIdleLimit)
         _lock();
       else
         _touch();
@@ -742,6 +756,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     authLockSignal.removeListener(_externalLock);
     authLogoutSignal.removeListener(_externalLogout);
+    autoLockEnabled.removeListener(_autoLockSettingChanged);
     _idleTimer?.cancel();
     _user.dispose();
     _pass.dispose();
@@ -935,20 +950,12 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        TextButton(
-                          onPressed: _showCreateAccountOptionsDialog,
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          child: const Text(
-                            'إنشاء حساب',
-                            style: TextStyle(fontSize: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: _showCreateAccountOptionsDialog,
+                            icon: const Icon(Icons.person_add_alt_1),
+                            label: const Text('إنشاء حساب جديد'),
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -16199,10 +16206,21 @@ class _HomePageState extends State<HomePage> {
           margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           child: Column(
             children: [
-              const ListTile(
-                leading: Icon(Icons.security),
-                title: Text('الحماية وتسجيل الدخول'),
-                subtitle: Text('قفل تلقائي بعد 5 دقائق من عدم الاستخدام'),
+              ValueListenableBuilder<bool>(
+                valueListenable: autoLockEnabled,
+                builder: (context, enabled, child) => SwitchListTile(
+                  secondary: const Icon(Icons.security),
+                  title: const Text('القفل التلقائي بعد 5 دقائق'),
+                  subtitle: Text(enabled
+                      ? 'مفعّل: يُقفل التطبيق بعد 5 دقائق من عدم الاستخدام'
+                      : 'معطّل: لن يُقفل التطبيق تلقائياً بسبب عدم الاستخدام'),
+                  value: enabled,
+                  onChanged: (value) async {
+                    final prefs = await SharedPreferences.getInstance();
+                    await prefs.setBool(_autoLockEnabledKey, value);
+                    autoLockEnabled.value = value;
+                  },
+                ),
               ),
               if (authenticatedRole.value == 'manager')
                 ListTile(
@@ -16631,10 +16649,9 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     if (index == tab) return;
-    if (keepPrevious) {
+    // احتفظ بمسار التنقل حتى يعمل زر الرجوع بين الصفحات، وليس إلى الرئيسية فقط.
+    if (tabHistory.isEmpty || tabHistory.last != tab) {
       tabHistory.add(tab);
-    } else {
-      tabHistory.clear();
     }
     setState(() => tab = index);
   }
@@ -16869,46 +16886,42 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       Expanded(
-                        child: ListView.builder(
-                          // ترتيب العرض الجانبي مستقل عن أرقام الصفحات حتى لا تتأثر مسارات التنقل.
-                          itemCount: drawerPageOrder
-                              .where(hasPagePermission)
-                              .length,
-                          itemBuilder: (context, index) {
-                            final pageIndex = drawerPageOrder
-                                .where(hasPagePermission)
-                                .elementAt(index);
-                            return ListTile(
-                              selected: tab == pageIndex,
-                              leading: Icon(pageIcons[pageIndex]),
-                              title: Text(pageNames[pageIndex]),
-                              onTap: () => changeTab(pageIndex),
-                            );
-                          },
-                        ),
-                      ),
-                      ValueListenableBuilder<bool>(
-                        valueListenable: permanentLicenseActive,
-                        builder: (context, isActive, child) => isActive
-                            ? const SizedBox.shrink()
-                            : ListTile(
-                                leading: const Icon(
-                                  Icons.verified_user_outlined,
-                                ),
-                                title: const Text('تنشيط التطبيق'),
-                                onTap: _showLicenseActivation,
+                        child: ListView(
+                          children: [
+                            // عناصر التنقل وخيارات أسفل القائمة تتحرك جميعها ضمن تمرير واحد.
+                            ...drawerPageOrder.where(hasPagePermission).map(
+                              (pageIndex) => ListTile(
+                                selected: tab == pageIndex,
+                                leading: Icon(pageIcons[pageIndex]),
+                                title: Text(pageNames[pageIndex]),
+                                onTap: () => changeTab(pageIndex),
                               ),
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.logout, color: Colors.red),
-                        title: const Text(
-                          'تسجيل الخروج',
-                          style: TextStyle(color: Colors.red),
+                            ),
+                            ValueListenableBuilder<bool>(
+                              valueListenable: permanentLicenseActive,
+                              builder: (context, isActive, child) => isActive
+                                  ? const SizedBox.shrink()
+                                  : ListTile(
+                                      leading: const Icon(
+                                        Icons.verified_user_outlined,
+                                      ),
+                                      title: const Text('تنشيط التطبيق'),
+                                      onTap: _showLicenseActivation,
+                                    ),
+                            ),
+                            ListTile(
+                              leading: const Icon(Icons.logout, color: Colors.red),
+                              title: const Text(
+                                'تسجيل الخروج',
+                                style: TextStyle(color: Colors.red),
+                              ),
+                              onTap: () {
+                                _scaffoldKey.currentState?.closeDrawer();
+                                authLogoutSignal.value++;
+                              },
+                            ),
+                          ],
                         ),
-                        onTap: () {
-                          _scaffoldKey.currentState?.closeDrawer();
-                          authLogoutSignal.value++;
-                        },
                       ),
                     ],
                   ),
