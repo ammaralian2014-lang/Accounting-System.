@@ -1091,7 +1091,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _restoreManagerBluetoothServer() async {
     final prefs = await SharedPreferences.getInstance();
-    if (!mounted || prefs.getBool('bluetooth_manager_server_enabled') != true) return;
+    if (!mounted || prefs.getBool(_syncPreferenceKey('manager_server_enabled')) != true) return;
     try {
       await _bluetoothSync.startListening();
       await _bluetoothSync.makeDiscoverable();
@@ -1592,7 +1592,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _authorizeSyncDevice(String connectionId, String remoteId, Map<String, dynamic> hello) async {
     final prefs = await SharedPreferences.getInstance();
     const secureStorage = FlutterSecureStorage();
-    final trustedKey = _syncPreferenceKey(_syncPreferenceKey('trusted_bluetooth_devices'));
+    final trustedKey = _syncPreferenceKey('trusted_bluetooth_devices');
     final trusted = prefs.getStringList(trustedKey) ?? <String>[];
     final storedToken = await secureStorage.read(key: 'bluetooth_trusted_device_${Uri.encodeComponent(authenticatedUsername.value.trim().toLowerCase())}_$remoteId');
     if (hello['role']?.toString() != 'employee') {
@@ -1752,7 +1752,7 @@ class _HomePageState extends State<HomePage> {
         operation['lastAttemptAt'] = DateTime.now().toUtc().toIso8601String();
       }
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('syncOutbox', jsonEncode(queue));
+      await prefs.setString(_accountScopedStorageKey('syncOutbox'), jsonEncode(queue));
       await _bluetoothSync.send(connectionId, {
         'type': 'operations', 'protocol': 1, 'operations': pending,
       });
@@ -1916,7 +1916,7 @@ class _HomePageState extends State<HomePage> {
         for (final section in [..._syncableSections, 'syncOutbox']) {
           data[section] = (previousSnapshot[section] as List)
               .whereType<Map>().map((row) => Map<String, dynamic>.from(row)).toList();
-          await prefs.setString(section, jsonEncode(data[section]));
+          await prefs.setString(_accountScopedStorageKey(section), jsonEncode(data[section]));
         }
         await prefs.setBool(_syncPreferenceKey('initial_snapshot_complete'), false);
         await prefs.remove(_syncPreferenceKey('snapshot_rollback'));
