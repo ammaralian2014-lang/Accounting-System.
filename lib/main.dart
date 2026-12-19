@@ -1726,7 +1726,7 @@ class _HomePageState extends State<HomePage> {
         }
         _authorizedSyncConnections[connectionId]=remoteId;
         await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':true,'pairingToken':storedToken,
-          'forceSnapshot':hello['snapshotComplete']!=true,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'accountId':approvedAccount['accountId']?.toString(),'businessSettings':settings,'permissions':approvedAccount['permissions'] is List?approvedAccount['permissions']:[..._defaultEmployeePages]});
+          'forceSnapshot':hello['snapshotComplete']!=true,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'accountId':existing['accountId']?.toString(),'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
         if(hello['snapshotComplete']==true)await _sendPendingSyncOperations(connectionId);
       }else{
         // A trusted address without the matching saved token is not silently
