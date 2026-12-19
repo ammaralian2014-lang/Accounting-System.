@@ -16774,15 +16774,45 @@ class _HomePageState extends State<HomePage> {
               ? settings['defaultUnit'].toString()
               : units.first,
         ),
+        FormInput(
+          'types',
+          'تصنيفات الأصناف (افصل بين التصنيفات بفاصلة)',
+          initial: types.join('، '),
+        ),
       ],
     );
     if (value == null) return;
 
     final digits = int.tryParse(value['decimalDigits'] ?? '') ?? 2;
+    final parsedTypes = (value['types'] ?? '')
+        .split(RegExp(r'[,،]'))
+        .map((type) => type.trim())
+        .where((type) => type.isNotEmpty)
+        .toSet()
+        .toList();
+    if (!parsedTypes.contains('عام')) parsedTypes.insert(0, 'عام');
+
+    // احتفظ بالتصنيفات المرتبطة بأصناف أو حركات سابقة حتى لا تتأثر السجلات.
+    for (final section in [
+      'items',
+      'purchases',
+      'sales',
+      'stockIssues',
+      'stockAdjustments',
+    ]) {
+      for (final row in data[section] ?? <Map<String, dynamic>>[]) {
+        final existingType = normalizeType(row['type']);
+        if (existingType.isNotEmpty && !parsedTypes.contains(existingType)) {
+          parsedTypes.add(existingType);
+        }
+      }
+    }
+
     setState(() {
       settings['currencySymbol'] = (value['currencySymbol'] ?? '').trim();
       settings['decimalDigits'] = digits.clamp(0, 4).toInt();
       settings['defaultUnit'] = value['defaultUnit'] ?? units.first;
+      settings['types'] = parsedTypes;
     });
     await saveData();
     msg('تم حفظ الإعدادات العامة');
