@@ -9689,7 +9689,7 @@ class _HomePageState extends State<HomePage> {
                                       fontSize: entry.key == 0
                                           ? storeTitleSize
                                           : invoiceHeaderSize,
-                                      fontWeight: invoiceHeaderBold || entry.key == 0
+                                      fontWeight: invoiceHeaderBold
                                           ? pw.FontWeight.bold
                                           : pw.FontWeight.normal,
                                       color: invoiceHeaderColor,
@@ -16212,7 +16212,9 @@ class _HomePageState extends State<HomePage> {
                                         textAlign: previewAlignment(headerAlignment),
                                         style: TextStyle(
                                           color: previewColor(headerColor),
-                                          fontSize: 12,
+                                          fontSize: entry.key == 0
+                                              ? fontValues['storeTitle']!
+                                              : fontValues['header']!,
                                           fontWeight: headerBold ? FontWeight.bold : FontWeight.normal,
                                         ),
                                       ),
