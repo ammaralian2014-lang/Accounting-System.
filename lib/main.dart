@@ -16350,7 +16350,8 @@ class _HomePageState extends State<HomePage> {
             leading: const Icon(Icons.print_outlined),
             title: const Text('إعدادات الطابعة'),
             subtitle: Text(
-              settings['invoicePrinterName']?.toString().trim().isNotEmpty == true
+              settings['invoicePrinterName']?.toString().trim().isNotEmpty ==
+                      true
                   ? 'الطابعة المحددة: ${settings['invoicePrinterName']}'
                   : 'اختيار طريقة الطباعة والبحث عن الطابعات القريبة',
             ),

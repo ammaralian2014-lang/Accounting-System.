@@ -3,15 +3,28 @@ import 'package:flutter/material.dart';
 import 'package:thermal_printer_plus/thermal_printer.dart';
 
 class PrinterConnectionSettingsPage extends StatefulWidget {
-  const PrinterConnectionSettingsPage({super.key, required this.initialSettings, required this.onSave});
+  const PrinterConnectionSettingsPage({
+    super.key,
+    required this.initialSettings,
+    required this.onSave,
+  });
   final Map<String, dynamic> initialSettings;
   final Future<void> Function(Map<String, dynamic> values) onSave;
   @override
-  State<PrinterConnectionSettingsPage> createState() => _PrinterConnectionSettingsPageState();
+  State<PrinterConnectionSettingsPage> createState() =>
+      _PrinterConnectionSettingsPageState();
 }
 
-class _PrinterConnectionSettingsPageState extends State<PrinterConnectionSettingsPage> {
-  late String _printMethod, _paperSize, _connectionType, _printerName, _printerAddress, _vendorId, _productId, _port;
+class _PrinterConnectionSettingsPageState
+    extends State<PrinterConnectionSettingsPage> {
+  late String _printMethod,
+      _paperSize,
+      _connectionType,
+      _printerName,
+      _printerAddress,
+      _vendorId,
+      _productId,
+      _port;
   late final TextEditingController _ipController, _portController;
   StreamSubscription<PrinterDevice>? _scanSubscription;
   final List<PrinterDevice> _devices = [];
@@ -22,11 +35,23 @@ class _PrinterConnectionSettingsPageState extends State<PrinterConnectionSetting
   void initState() {
     super.initState();
     final s = widget.initialSettings;
-    _printMethod = s['invoicePrintMethod']?.toString() == 'thermal' ? 'thermal' : 'android';
+    _printMethod = s['invoicePrintMethod']?.toString() == 'thermal'
+        ? 'thermal'
+        : 'android';
     final storedPaper = s['invoicePaperSize']?.toString();
-    _paperSize = ['a4', 'a5', '58', '80'].contains(storedPaper) ? storedPaper! :
-        (s['invoiceDefaultPrintFormat'] == 'a4' ? 'a4' : (s['invoicePaperWidth']?.toString() == '58' ? '58' : '80'));
-    _connectionType = ['bluetooth', 'usb', 'network'].contains(s['invoicePrinterType']?.toString()) ? s['invoicePrinterType'].toString() : 'network';
+    _paperSize = ['a4', 'a5', '58', '80'].contains(storedPaper)
+        ? storedPaper!
+        : (s['invoiceDefaultPrintFormat'] == 'a4'
+              ? 'a4'
+              : (s['invoicePaperWidth']?.toString() == '58' ? '58' : '80'));
+    _connectionType =
+        [
+          'bluetooth',
+          'usb',
+          'network',
+        ].contains(s['invoicePrinterType']?.toString())
+        ? s['invoicePrinterType'].toString()
+        : 'network';
     _printerName = s['invoicePrinterName']?.toString() ?? '';
     _printerAddress = s['invoicePrinterAddress']?.toString() ?? '';
     _vendorId = s['invoicePrinterVendorId']?.toString() ?? '';
@@ -60,36 +85,43 @@ class _PrinterConnectionSettingsPageState extends State<PrinterConnectionSetting
           : 'جارٍ البحث عن الأجهزة...';
     });
     try {
-      _scanSubscription = PrinterManager.instance.discovery(type: _printerType).listen(
-        (device) {
-          if (!mounted) return;
-          final duplicate = _devices.any((item) =>
-              (device.address != null && item.address == device.address) ||
-              (device.vendorId != null && item.vendorId == device.vendorId && item.productId == device.productId));
-          if (!duplicate) {
-            setState(() {
-              _devices.add(device);
-              _scanMessage = 'تم العثور على \${_devices.length} جهاز';
-            });
-          }
-        },
-        onError: (Object error) {
-          if (!mounted) return;
-          setState(() {
-            _scanning = false;
-            _scanMessage = 'تعذر إكمال البحث: \$error';
-          });
-        },
-        onDone: () {
-          if (!mounted) return;
-          setState(() {
-            _scanning = false;
-            _scanMessage = _devices.isEmpty
-                ? 'لم يتم العثور على طابعات. تأكد من اتصال الهاتف والطابعة بالشبكة نفسها.'
-                : 'انتهى البحث. الأجهزة الظاهرة: \${_devices.length}';
-          });
-        },
-      );
+      _scanSubscription = PrinterManager.instance
+          .discovery(type: _printerType)
+          .listen(
+            (device) {
+              if (!mounted) return;
+              final duplicate = _devices.any(
+                (item) =>
+                    (device.address != null &&
+                        item.address == device.address) ||
+                    (device.vendorId != null &&
+                        item.vendorId == device.vendorId &&
+                        item.productId == device.productId),
+              );
+              if (!duplicate) {
+                setState(() {
+                  _devices.add(device);
+                  _scanMessage = 'تم العثور على \${_devices.length} جهاز';
+                });
+              }
+            },
+            onError: (Object error) {
+              if (!mounted) return;
+              setState(() {
+                _scanning = false;
+                _scanMessage = 'تعذر إكمال البحث: \$error';
+              });
+            },
+            onDone: () {
+              if (!mounted) return;
+              setState(() {
+                _scanning = false;
+                _scanMessage = _devices.isEmpty
+                    ? 'لم يتم العثور على طابعات. تأكد من اتصال الهاتف والطابعة بالشبكة نفسها.'
+                    : 'انتهى البحث. الأجهزة الظاهرة: \${_devices.length}';
+              });
+            },
+          );
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -111,8 +143,12 @@ class _PrinterConnectionSettingsPageState extends State<PrinterConnectionSetting
   }
 
   Future<void> _save() async {
-    if (_printMethod == 'thermal' && _printerName.trim().isEmpty && _printerAddress.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اختر طابعة أو أدخل عنوانها أولاً')));
+    if (_printMethod == 'thermal' &&
+        _printerName.trim().isEmpty &&
+        _printerAddress.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اختر طابعة أو أدخل عنوانها أولاً')),
+      );
       return;
     }
     setState(() => _saving = true);
@@ -121,7 +157,8 @@ class _PrinterConnectionSettingsPageState extends State<PrinterConnectionSetting
         'invoicePrintMethod': _printMethod,
         'invoicePaperSize': _paperSize,
         'invoiceDefaultPrintFormat': _paperSize == 'a4' ? 'a4' : 'roll',
-        if (_paperSize == '58' || _paperSize == '80') 'invoicePaperWidth': int.parse(_paperSize),
+        if (_paperSize == '58' || _paperSize == '80')
+          'invoicePaperWidth': int.parse(_paperSize),
         'invoicePrinterType': _connectionType,
         'invoicePrinterName': _printerName,
         'invoicePrinterAddress': _printerAddress.trim(),
@@ -129,9 +166,15 @@ class _PrinterConnectionSettingsPageState extends State<PrinterConnectionSetting
         'invoicePrinterProductId': _productId,
         'invoicePrinterPort': _port,
       });
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ إعدادات الطابعة')));
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('تم حفظ إعدادات الطابعة')));
     } catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر حفظ الإعدادات: \$error')));
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('تعذر حفظ الإعدادات: \$error')));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -147,7 +190,10 @@ class _PrinterConnectionSettingsPageState extends State<PrinterConnectionSetting
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text('طريقة الطباعة', style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text(
+              'طريقة الطباعة',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 8),
             SegmentedButton<String>(
               segments: const [
@@ -155,35 +201,57 @@ class _PrinterConnectionSettingsPageState extends State<PrinterConnectionSetting
                 ButtonSegment(value: 'thermal', label: Text('حرارية مباشرة')),
               ],
               selected: {_printMethod},
-              onSelectionChanged: (value) => setState(() => _printMethod = value.first),
+              onSelectionChanged: (value) =>
+                  setState(() => _printMethod = value.first),
             ),
             const SizedBox(height: 20),
             DropdownButtonFormField<String>(
               value: _paperSize,
-              decoration: const InputDecoration(labelText: 'قياس الورق الافتراضي', border: OutlineInputBorder()),
+              decoration: const InputDecoration(
+                labelText: 'قياس الورق الافتراضي',
+                border: OutlineInputBorder(),
+              ),
               items: const [
                 DropdownMenuItem(value: 'a4', child: Text('A4')),
                 DropdownMenuItem(value: 'a5', child: Text('A5')),
                 DropdownMenuItem(value: '58', child: Text('حراري 58 مم')),
                 DropdownMenuItem(value: '80', child: Text('حراري 80 مم')),
               ],
-              onChanged: (value) { if (value != null) setState(() => _paperSize = value); },
+              onChanged: (value) {
+                if (value != null) setState(() => _paperSize = value);
+              },
             ),
             if (_printMethod == 'thermal') ...[
               const SizedBox(height: 20),
-              const Text('نوع الاتصال', style: TextStyle(fontWeight: FontWeight.bold)),
+              const Text(
+                'نوع الاتصال',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
                 value: _connectionType,
-                decoration: const InputDecoration(labelText: 'الاتصال بالطابعة', border: OutlineInputBorder()),
+                decoration: const InputDecoration(
+                  labelText: 'الاتصال بالطابعة',
+                  border: OutlineInputBorder(),
+                ),
                 items: const [
-                  DropdownMenuItem(value: 'bluetooth', child: Text('Bluetooth')),
-                  DropdownMenuItem(value: 'network', child: Text('Wi-Fi / شبكة')),
+                  DropdownMenuItem(
+                    value: 'bluetooth',
+                    child: Text('Bluetooth'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'network',
+                    child: Text('Wi-Fi / شبكة'),
+                  ),
                   DropdownMenuItem(value: 'usb', child: Text('USB / OTG')),
                 ],
                 onChanged: (value) {
                   if (value == null) return;
-                  setState(() { _connectionType = value; _devices.clear(); _scanMessage = null; });
+                  setState(() {
+                    _connectionType = value;
+                    _devices.clear();
+                    _scanMessage = null;
+                  });
                 },
               ),
               const SizedBox(height: 12),
@@ -191,18 +259,31 @@ class _PrinterConnectionSettingsPageState extends State<PrinterConnectionSetting
                 TextField(
                   controller: _ipController,
                   keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(labelText: 'عنوان IP للطابعة (اختياري)', hintText: 'مثال: 192.168.1.50', border: OutlineInputBorder()),
-                  onChanged: (value) => setState(() => _printerAddress = value.trim()),
+                  decoration: const InputDecoration(
+                    labelText: 'عنوان IP للطابعة (اختياري)',
+                    hintText: 'مثال: 192.168.1.50',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (value) =>
+                      setState(() => _printerAddress = value.trim()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: _portController,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'منفذ الشبكة', hintText: '9100', border: OutlineInputBorder()),
-                  onChanged: (value) => _port = value.trim().isEmpty ? '9100' : value.trim(),
+                  decoration: const InputDecoration(
+                    labelText: 'منفذ الشبكة',
+                    hintText: '9100',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (value) =>
+                      _port = value.trim().isEmpty ? '9100' : value.trim(),
                 ),
                 const SizedBox(height: 8),
-                const Text('يبحث التطبيق عن الطابعات القابلة للاكتشاف على الشبكة المحلية نفسها. قد لا تظهر بعض الطابعات؛ عندها أدخل عنوان IP والمنفذ يدوياً.', style: TextStyle(fontSize: 12)),
+                const Text(
+                  'يبحث التطبيق عن الطابعات القابلة للاكتشاف على الشبكة المحلية نفسها. قد لا تظهر بعض الطابعات؛ عندها أدخل عنوان IP والمنفذ يدوياً.',
+                  style: TextStyle(fontSize: 12),
+                ),
               ],
               if (_printerName.isNotEmpty)
                 ListTile(
@@ -213,28 +294,53 @@ class _PrinterConnectionSettingsPageState extends State<PrinterConnectionSetting
                   trailing: IconButton(
                     tooltip: 'إلغاء اختيار الطابعة',
                     icon: const Icon(Icons.close),
-                    onPressed: () => setState(() { _printerName = ''; _printerAddress = ''; _vendorId = ''; _productId = ''; }),
+                    onPressed: () => setState(() {
+                      _printerName = '';
+                      _printerAddress = '';
+                      _vendorId = '';
+                      _productId = '';
+                    }),
                   ),
                 ),
               OutlinedButton.icon(
                 onPressed: _scanning ? null : _scan,
-                icon: _scanning ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.search),
-                label: Text(network ? 'البحث عن الطابعات القريبة' : 'البحث عن الأجهزة'),
+                icon: _scanning
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.search),
+                label: Text(
+                  network ? 'البحث عن الطابعات القريبة' : 'البحث عن الأجهزة',
+                ),
               ),
               if (_scanMessage != null)
-                Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(_scanMessage!)),
-              ..._devices.map((device) => Card(
-                child: ListTile(
-                  leading: const Icon(Icons.print_outlined),
-                  title: Text(device.name),
-                  subtitle: Text(device.address ?? 'USB'),
-                  trailing: Icon(
-                    _printerAddress == (device.address ?? '') && _printerName == device.name ? Icons.check_circle : Icons.chevron_left,
-                    color: _printerAddress == (device.address ?? '') && _printerName == device.name ? Colors.green : null,
-                  ),
-                  onTap: () => _selectDevice(device),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(_scanMessage!),
                 ),
-              )),
+              ..._devices.map(
+                (device) => Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.print_outlined),
+                    title: Text(device.name),
+                    subtitle: Text(device.address ?? 'USB'),
+                    trailing: Icon(
+                      _printerAddress == (device.address ?? '') &&
+                              _printerName == device.name
+                          ? Icons.check_circle
+                          : Icons.chevron_left,
+                      color:
+                          _printerAddress == (device.address ?? '') &&
+                              _printerName == device.name
+                          ? Colors.green
+                          : null,
+                    ),
+                    onTap: () => _selectDevice(device),
+                  ),
+                ),
+              ),
             ],
             const SizedBox(height: 24),
             FilledButton.icon(
