@@ -9279,7 +9279,7 @@ class _HomePageState extends State<HomePage> {
           margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           child: Column(children: [
             const ListTile(leading: Icon(Icons.security), title: Text('الحماية وتسجيل الدخول'), subtitle: Text('قفل تلقائي بعد 5 دقائق من عدم الاستخدام')),
-            if (authenticatedRole.value == 'manager') ListTile(leading: const Icon(Icons.manage_accounts), title: const Text('إدارة حسابات الموظفين'), subtitle: const Text('إضافة الموظفين وتغيير كلمات مرورهم من حساب المدير فقط'), onTap: () => showDialog(context: context, builder: (_) => const UserManagementDialog())),
+            if (authenticatedRole.value == 'manager') ListTile(leading: const Icon(Icons.manage_accounts), title: const Text('إدارة الموظفين'), subtitle: const Text('عرض الموظفين المعتمدين وتعطيل حساباتهم أو تعديل صلاحياتهم'), onTap: () => showDialog(context: context, builder: (_) => const UserManagementDialog())),
             ListTile(leading: const Icon(Icons.lock), title: const Text('قفل التطبيق الآن'), onTap: () => authLockSignal.value++),
           ]),
         ),
