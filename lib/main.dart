@@ -1145,6 +1145,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _prepareEmployeeDeviceReplacement(String username) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_syncPreferenceKey('pending_device_replacement_username'), username.trim().toLowerCase());
+    await prefs.setInt(_syncPreferenceKey('pending_device_replacement_expires_at'), DateTime.now().add(const Duration(minutes: 5)).millisecondsSinceEpoch);
     try {
       await _bluetoothSync.startListening();
       await _bluetoothSync.makeDiscoverable();
@@ -1152,6 +1153,7 @@ class _HomePageState extends State<HomePage> {
       msg('جهاز المدير جاهز. اطلب من الموظف الاتصال عبر البلوتوث وإدخال رمز التحقق.');
     } catch (error) {
       await prefs.remove(_syncPreferenceKey('pending_device_replacement_username'));
+      await prefs.remove(_syncPreferenceKey('pending_device_replacement_expires_at'));
       msg('تعذر تجهيز ربط الجهاز الجديد: $error');
     }
   }
@@ -1686,7 +1688,9 @@ class _HomePageState extends State<HomePage> {
     final existing=index>=0?accounts[index]:<String,dynamic>{};
     final replacementKey = _syncPreferenceKey('pending_device_replacement_username');
     final pendingReplacement = prefs.getString(replacementKey)?.trim().toLowerCase() ?? '';
-    final replacingDevice = pendingReplacement.isNotEmpty && pendingReplacement == username &&
+    final replacementExpiry = prefs.getInt(_syncPreferenceKey('pending_device_replacement_expires_at')) ?? 0;
+    final replacementRequestValid = replacementExpiry > DateTime.now().millisecondsSinceEpoch;
+    final replacingDevice = replacementRequestValid && pendingReplacement.isNotEmpty && pendingReplacement == username &&
         existing.isNotEmpty && existing['role']?.toString() == 'employee' &&
         existing['managerUsername']?.toString().trim().toLowerCase() == managerUsername;
     final enrolling=linked.isEmpty&&employeeWorkspace.isEmpty&&accountId.isNotEmpty&&hello['snapshotComplete']!=true&&existing.isEmpty;
@@ -1804,7 +1808,10 @@ class _HomePageState extends State<HomePage> {
       existing['deviceId'] = remoteId;
     }
     await prefs.setStringList(_accountsStorageKey,accounts.map(jsonEncode).toList());
-    if (replacingDevice) await prefs.remove(replacementKey);
+    if (replacingDevice) {
+      await prefs.remove(replacementKey);
+      await prefs.remove(_syncPreferenceKey('pending_device_replacement_expires_at'));
+    }
     final latest=prefs.getStringList(trustedKey)??<String>[];if(!latest.contains(remoteId))latest.add(remoteId);
     await prefs.setStringList(trustedKey,latest);
     final random=math.Random.secure();
