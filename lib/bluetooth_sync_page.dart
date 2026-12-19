@@ -6,7 +6,13 @@ import 'package:flutter_classic_bluetooth/flutter_classic_bluetooth.dart';
 import 'bluetooth_sync_service.dart';
 
 class BluetoothSyncPage extends StatefulWidget {
-  const BluetoothSyncPage({super.key, required this.service, required this.isManager, required this.peerAddressKey, required this.managerServerEnabledKey});
+  const BluetoothSyncPage({
+    super.key,
+    required this.service,
+    required this.isManager,
+    required this.peerAddressKey,
+    required this.managerServerEnabledKey,
+  });
   final BluetoothSyncService service;
   final bool isManager;
   final String peerAddressKey;
@@ -30,7 +36,8 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
     super.initState();
     _listening = widget.service.isServerRunning;
     _connections = widget.service.connectedPeers;
-    if (!widget.isManager) widget.service.resumeAutoReconnect(storageKey: widget.peerAddressKey);
+    if (!widget.isManager)
+      widget.service.resumeAutoReconnect(storageKey: widget.peerAddressKey);
     _events = widget.service.events.listen((event) {
       if (!mounted) return;
       setState(() {
@@ -44,7 +51,8 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
           _connections = (_connections - 1).clamp(0, 1000).toInt();
           _messages.insert(0, 'انقطع الاتصال بالجهاز ${event.address ?? ''}');
         }
-        if (event.type == 'error') _messages.insert(0, event.messageText ?? 'حدث خطأ');
+        if (event.type == 'error')
+          _messages.insert(0, event.messageText ?? 'حدث خطأ');
         if (_messages.length > 30) _messages.removeLast();
       });
     });
@@ -62,7 +70,8 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
       await widget.service.startListening();
       await widget.service.makeDiscoverable();
       final prefs = await SharedPreferences.getInstance();
-      if (widget.isManager) await prefs.setBool(widget.managerServerEnabledKey, true);
+      if (widget.isManager)
+        await prefs.setBool(widget.managerServerEnabledKey, true);
       if (mounted) setState(() => _listening = true);
     } catch (e) {
       _show('تعذر تشغيل استقبال المزامنة: $e');
@@ -72,11 +81,20 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
   }
 
   Future<void> _scan() async {
-    setState(() { _scanning = true; _devices.clear(); });
+    setState(() {
+      _scanning = true;
+      _devices.clear();
+    });
     try {
       final found = await widget.service.discover();
-      if (mounted) setState(() { _devices.addAll(found); });
-      if (found.isEmpty) _show('لم يتم العثور على أجهزة. تأكد من تشغيل البلوتوث وجعل جهاز المدير مرئياً.');
+      if (mounted)
+        setState(() {
+          _devices.addAll(found);
+        });
+      if (found.isEmpty)
+        _show(
+          'لم يتم العثور على أجهزة. تأكد من تشغيل البلوتوث وجعل جهاز المدير مرئياً.',
+        );
     } catch (e) {
       _show('تعذر البحث عن الأجهزة: $e');
     } finally {
@@ -88,7 +106,10 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
     setState(() => _busy = true);
     try {
       await widget.service.connectTo(device.address);
-      await widget.service.rememberPeerAndAutoReconnect(device.address, storageKey: widget.peerAddressKey);
+      await widget.service.rememberPeerAndAutoReconnect(
+        device.address,
+        storageKey: widget.peerAddressKey,
+      );
       _show('تم إنشاء اتصال البلوتوث مع ${device.displayName}');
     } catch (e) {
       _show('تعذر الاتصال: $e');
@@ -106,52 +127,90 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('المزامنة عبر البلوتوث')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(widget.isManager ? 'جهاز المدير' : 'جهاز الموظف', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(widget.isManager
-                ? 'شغّل الاستقبال ليتمكن الموظفون من العثور على هذا الجهاز والاتصال به.'
-                : 'ابحث عن جهاز المدير القريب ثم اختره للاتصال.'),
-            const SizedBox(height: 12),
-            if (widget.isManager)
-              FilledButton.icon(
-                onPressed: _busy ? null : _startServer,
-                icon: Icon(_listening ? Icons.bluetooth_connected : Icons.bluetooth),
-                label: Text(_listening ? 'الاستقبال يعمل' : 'تشغيل استقبال الأجهزة'),
-              )
-            else
-              FilledButton.icon(
-                onPressed: _scanning || _busy ? null : _scan,
-                icon: const Icon(Icons.bluetooth_searching),
-                label: Text(_scanning ? 'جارٍ البحث...' : 'البحث عن جهاز المدير'),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.isManager ? 'جهاز المدير' : 'جهاز الموظف',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    widget.isManager
+                        ? 'شغّل الاستقبال ليتمكن الموظفون من العثور على هذا الجهاز والاتصال به.'
+                        : 'ابحث عن جهاز المدير القريب ثم اختره للاتصال.',
+                  ),
+                  const SizedBox(height: 12),
+                  if (widget.isManager)
+                    FilledButton.icon(
+                      onPressed: _busy ? null : _startServer,
+                      icon: Icon(
+                        _listening
+                            ? Icons.bluetooth_connected
+                            : Icons.bluetooth,
+                      ),
+                      label: Text(
+                        _listening ? 'الاستقبال يعمل' : 'تشغيل استقبال الأجهزة',
+                      ),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: _scanning || _busy ? null : _scan,
+                      icon: const Icon(Icons.bluetooth_searching),
+                      label: Text(
+                        _scanning ? 'جارٍ البحث...' : 'البحث عن جهاز المدير',
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  Text('الأجهزة المتصلة حالياً: $_connections'),
+                ],
               ),
-            const SizedBox(height: 8),
-            Text('الأجهزة المتصلة حالياً: $_connections'),
+            ),
+          ),
+          if (!widget.isManager && _devices.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              'الأجهزة التي تم العثور عليها',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            ..._devices.map(
+              (device) => Card(
+                child: ListTile(
+                  leading: const Icon(Icons.phone_android),
+                  title: Text(device.displayName),
+                  subtitle: Text(device.address),
+                  trailing: const Icon(Icons.link),
+                  onTap: _busy ? null : () => _connect(device),
+                ),
+              ),
+            ),
           ],
-        ))),
-        if (!widget.isManager && _devices.isNotEmpty) ...[
           const SizedBox(height: 12),
-          Text('الأجهزة التي تم العثور عليها', style: Theme.of(context).textTheme.titleMedium),
-          ..._devices.map((device) => Card(child: ListTile(
-            leading: const Icon(Icons.phone_android),
-            title: Text(device.displayName),
-            subtitle: Text(device.address),
-            trailing: const Icon(Icons.link),
-            onTap: _busy ? null : () => _connect(device),
-          ))),
+          Text('سجل الاتصال', style: Theme.of(context).textTheme.titleMedium),
+          if (_messages.isEmpty)
+            const ListTile(title: Text('لا توجد أحداث اتصال بعد')),
+          ..._messages.map(
+            (message) => ListTile(
+              dense: true,
+              leading: const Icon(Icons.sync),
+              title: Text(message),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: Text(
+              'ملاحظة: هذه الصفحة تدير اتصال البلوتوث المباشر. لا تغلق التطبيق أثناء اختبار الاتصال الأولي.',
+              style: TextStyle(color: Colors.orange),
+            ),
+          ),
         ],
-        const SizedBox(height: 12),
-        Text('سجل الاتصال', style: Theme.of(context).textTheme.titleMedium),
-        if (_messages.isEmpty) const ListTile(title: Text('لا توجد أحداث اتصال بعد')),
-        ..._messages.map((message) => ListTile(dense: true, leading: const Icon(Icons.sync), title: Text(message))),
-        const Padding(
-          padding: EdgeInsets.only(top: 12),
-          child: Text('ملاحظة: هذه الصفحة تدير اتصال البلوتوث المباشر. لا تغلق التطبيق أثناء اختبار الاتصال الأولي.', style: TextStyle(color: Colors.orange)),
-        ),
-      ]),
+      ),
     );
   }
 }
