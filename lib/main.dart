@@ -4873,32 +4873,9 @@ class _HomePageState extends State<HomePage> {
                             controller: searchController,
                             autofocus: true,
                             decoration: InputDecoration(
-                              hintText: 'اكتب اسم الصنف أو امسح الباركود...',
-                              prefixIcon: Icon(Icons.search),
-                              suffixIcon: IconButton(
-                                tooltip: 'مسح باركود بالكاميرا',
-                                icon: const Icon(Icons.qr_code_scanner),
-                                onPressed: () async {
-                                  final code = await scanBarcode();
-                                  if (code == null) return;
-                                  final matchedItem = findItemByBarcode(code);
-                                  if (matchedItem != null) {
-                                    final choice = invoiceChoice(matchedItem);
-                                    if (items.any(
-                                      (entry) => invoiceChoice(entry) == choice,
-                                    )) {
-                                      Navigator.pop(pickerContext, choice);
-                                      return;
-                                    }
-                                  }
-                                  searchController.text = code;
-                                  updatePicker(() {});
-                                  if (matchedItem == null) {
-                                    msg('لا يوجد صنف مسجل بهذا الباركود');
-                                  }
-                                },
-                              ),
-                              border: OutlineInputBorder(),
+                              hintText: 'اكتب اسم الصنف للبحث...',
+                              prefixIcon: const Icon(Icons.search),
+                              border: const OutlineInputBorder(),
                             ),
                             onChanged: (_) => updatePicker(() {}),
                           ),
@@ -4995,6 +4972,166 @@ class _HomePageState extends State<HomePage> {
             });
           }
 
+          Future<void> scanInvoiceItemsContinuously() async {
+            var processingBarcode = false;
+            String? lastScannedCode;
+            DateTime? lastScannedAt;
+            await showDialog<void>(
+              context: context,
+              barrierDismissible: false,
+              builder: (scannerContext) => AlertDialog(
+                title: const Text('المسح المتتابع للأصناف'),
+                content: SizedBox(
+                  width: 360,
+                  height: 340,
+                  child: Column(
+                    children: [
+                      const Text(
+                        'امسح الصنف الأول، ثم امسح الصنف التالي مباشرة. '
+                        'سيُضاف الصنف السابق تلقائياً إلى الفاتورة.',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 10),
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: MobileScanner(
+                            onDetect: (capture) {
+                              if (processingBarcode || capture.barcodes.isEmpty) {
+                                return;
+                              }
+                              final code = capture.barcodes.first.rawValue?.trim();
+                              if (code == null || code.isEmpty) return;
+                              final now = DateTime.now();
+                              if (lastScannedCode == code &&
+                                  lastScannedAt != null &&
+                                  now.difference(lastScannedAt!) <
+                                      const Duration(milliseconds: 1300)) {
+                                return;
+                              }
+                              processingBarcode = true;
+                              lastScannedCode = code;
+                              lastScannedAt = now;
+
+                              final matchedRecord = findItemByBarcode(code);
+                              if (matchedRecord == null) {
+                                msg('لا يوجد صنف مسجل برقم الصنف: $code');
+                                processingBarcode = false;
+                                return;
+                              }
+                              final nextChoice = invoiceChoice(matchedRecord);
+                              final nextItem = itemFromInvoiceChoice(
+                                nextChoice,
+                                items,
+                              );
+                              if (nextItem == null) {
+                                msg('الصنف غير متاح للاختيار في هذه الفاتورة');
+                                processingBarcode = false;
+                                return;
+                              }
+
+                              // عند قراءة باركود جديد، اعتمد بيانات الصنف السابق
+                              // وأضفه قبل تحميل بيانات الصنف الجديد.
+                              if (selectedChoice != null) {
+                                final currentItem = itemFromInvoiceChoice(
+                                  selectedChoice,
+                                  items,
+                                );
+                                final currentQuantity = n(quantityController.text);
+                                final currentPrice = n(priceController.text);
+                                final currentUnit =
+                                    selectedUnit ??
+                                    currentItem?['unit']?.toString() ??
+                                    defaultUnit;
+                                final currentFactor = unitFactor(
+                                  currentItem == null
+                                      ? null
+                                      : findItem(
+                                          currentItem['name'].toString(),
+                                          normalizeType(currentItem['type']),
+                                        ),
+                                  currentUnit,
+                                );
+                                if (currentItem == null ||
+                                    currentQuantity <= 0 ||
+                                    currentPrice <= 0 ||
+                                    currentFactor <= 0) {
+                                  msg('أدخل كمية وسعر صحيحين للصنف السابق قبل مسح التالي');
+                                  processingBarcode = false;
+                                  return;
+                                }
+                                if (sale) {
+                                  final currentName = currentItem['name'].toString();
+                                  final currentType = normalizeType(currentItem['type']);
+                                  final requestedBase = currentQuantity / currentFactor;
+                                  final alreadyAdded = lines
+                                      .where(
+                                        (line) =>
+                                            line['name'] == currentName &&
+                                            normalizeType(line['type']) == currentType,
+                                      )
+                                      .fold<double>(
+                                        0,
+                                        (sum, line) =>
+                                            sum + n(line['baseQuantity'] ?? line['quantity']),
+                                      );
+                                  final available =
+                                      stock(currentName, currentType) - alreadyAdded;
+                                  if (requestedBase > available + 0.0000001) {
+                                    msg(
+                                      'الكمية المطلوبة من $currentName غير متوفرة. '
+                                      'المتاح: ${available.toStringAsFixed(3)}',
+                                    );
+                                    processingBarcode = false;
+                                    return;
+                                  }
+                                }
+                                lines.add({
+                                  'name': currentItem['name'],
+                                  'type': normalizeType(currentItem['type']),
+                                  'unit': currentUnit,
+                                  'baseUnit': currentItem['unit'] ?? defaultUnit,
+                                  'unitFactor': currentFactor,
+                                  'quantity': currentQuantity,
+                                  'baseQuantity': currentQuantity / currentFactor,
+                                  'price': currentPrice,
+                                  'total': currentQuantity * currentPrice,
+                                });
+                              }
+
+                              final nextName = nextItem['name'].toString();
+                              final nextType = normalizeType(nextItem['type']);
+                              final nextPrice = sale
+                                  ? defaultSalePrice(nextName, nextType)
+                                  : defaultPurchasePrice(nextName, nextType);
+                              refresh(() {
+                                selectedChoice = nextChoice;
+                                selectedUnit =
+                                    nextItem['unit']?.toString() ?? defaultUnit;
+                                quantityController.text = '1';
+                                priceController.text =
+                                    nextPrice == 0 ? '' : nextPrice.toString();
+                              });
+                              processingBarcode = false;
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  FilledButton.icon(
+                    onPressed: () => Navigator.pop(scannerContext),
+                    icon: const Icon(Icons.check),
+                    label: const Text('إنهاء المسح'),
+                  ),
+                ],
+              ),
+            );
+            if (mounted) itemFieldFocusNode.requestFocus();
+          }
+
           Widget productsPage() => Column(
             children: [
               Expanded(
@@ -5030,32 +5167,44 @@ class _HomePageState extends State<HomePage> {
                             // كافية حتى لا يُقتطع النص أو قيمة الوحدة على شاشات الهاتف.
                             labeledField(
                               'اسم الصنف',
-                              Focus(
-                                focusNode: itemFieldFocusNode,
-                                child: InkWell(
-                                  onTap: pickInvoiceItem,
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: InputDecorator(
-                                    decoration: fieldDecoration('').copyWith(
-                                      suffixIcon: const Icon(
-                                        Icons.search,
-                                        color: Color(0xFFB89550),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      selectedChoice ??
-                                          'اضغط للبحث واختيار الصنف',
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: selectedChoice == null
-                                            ? Colors.black54
-                                            : const Color(0xFF171717),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Focus(
+                                      focusNode: itemFieldFocusNode,
+                                      child: InkWell(
+                                        onTap: pickInvoiceItem,
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: InputDecorator(
+                                          decoration: fieldDecoration('').copyWith(
+                                            suffixIcon: const Icon(
+                                              Icons.search,
+                                              color: Color(0xFFB89550),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            selectedChoice ??
+                                                'اضغط للبحث واختيار الصنف',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: selectedChoice == null
+                                                  ? Colors.black54
+                                                  : const Color(0xFF171717),
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
+                                  const SizedBox(width: 6),
+                                  IconButton.filledTonal(
+                                    tooltip: 'بدء مسح الأصناف بالتتابع',
+                                    onPressed: scanInvoiceItemsContinuously,
+                                    icon: const Icon(Icons.qr_code_scanner),
+                                  ),
+                                ],
                               ),
                             ),
                             const SizedBox(height: 10),
