@@ -6059,10 +6059,21 @@ class _HomePageState extends State<HomePage> {
       if (settings['invoicePrintMethod'] == 'thermal') {
         await printSalesInvoiceDirect(savedInvoice);
       } else {
-        await printSalesInvoice(
-          savedInvoice,
-          a4Pdf: settings['invoiceDefaultPrintFormat'] == 'a4',
-        );
+        try {
+          final selectedPaper =
+              settings['invoicePaperSize']?.toString() ??
+              (settings['invoiceDefaultPrintFormat'] == 'a4' ? 'a4' : 'a5');
+          final bytes = await buildSalesInvoicePdf(
+            savedInvoice,
+            paperSize: selectedPaper,
+          );
+          await Printing.layoutPdf(
+            onLayout: (_) async => bytes,
+            name: 'invoice_$invoiceNumber.pdf',
+          );
+        } catch (error) {
+          msg('تعذرت الطباعة عبر أندرويد: $error');
+        }
       }
     }
   }
@@ -17031,15 +17042,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   void goBackWithinApp() {
-    if (tabHistory.isNotEmpty) {
-      final previous = tabHistory.removeLast();
-      setState(() => tab = previous);
-      return;
-    }
-    if (tab != 0) {
-      setState(() => tab = 0);
-      return;
-    }
+    if (tab == 0) return;
+    // Main navigation entries are sibling sections, not a browsing history.
+    // Back from a section therefore returns one level to the home dashboard.
+    tabHistory.clear();
+    setState(() => tab = 0);
   }
 
   Future<void> _showLicenseActivation() async {
