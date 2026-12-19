@@ -9580,7 +9580,7 @@ class _HomePageState extends State<HomePage> {
                             : invoiceHeaderAlignment == 'يسار'
                             ? pw.CrossAxisAlignment.start
                             : pw.CrossAxisAlignment.center,
-                        children: invoiceHeaderText.split('\\n').asMap().entries.map((entry) =>
+                        children: invoiceHeaderText.split('\n').asMap().entries.map((entry) =>
                           pw.Text(
                             entry.value,
                             textAlign: invoiceHeaderAlignment == 'يمين'
