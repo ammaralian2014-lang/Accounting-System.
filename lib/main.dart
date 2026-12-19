@@ -1715,6 +1715,10 @@ class _HomePageState extends State<HomePage> {
         // A previously approved device must prove possession of its saved token.
         // If the first approval packet was lost, require a fresh manager approval
         // rather than silently trusting a device that only claims the same IDs.
+        if (existing['deviceId']?.toString().isEmpty != false) {
+          existing['deviceId'] = remoteId;
+          await prefs.setStringList(_accountsStorageKey, accounts.map(jsonEncode).toList());
+        }
         _authorizedSyncConnections[connectionId]=remoteId;
         await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':true,'pairingToken':storedToken,
           'forceSnapshot':hello['snapshotComplete']!=true,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'accountId':existing['accountId']?.toString(),'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
@@ -1734,6 +1738,10 @@ class _HomePageState extends State<HomePage> {
     final random = math.Random.secure();
     final verificationCode = (100000 + random.nextInt(900000)).toString();
     final response = Completer<bool>();
+    // Expiry starts when the code is generated, not when the manager taps wait.
+    final expiryTimer = Timer(const Duration(minutes: 2), () {
+      if (!response.isCompleted) response.complete(false);
+    });
     _pendingPairingCodes[connectionId] = verificationCode;
     _pairingResponses[connectionId] = response;
     await _bluetoothSync.send(connectionId, {
@@ -1767,6 +1775,7 @@ class _HomePageState extends State<HomePage> {
         codeValid = await response.future.timeout(const Duration(minutes: 2), onTimeout: () => false);
       } catch (_) { codeValid = false; }
     }
+    expiryTimer.cancel();
     _pendingPairingCodes.remove(connectionId);
     _pairingResponses.remove(connectionId);
     _approvalDialogsOpen.remove(remoteId);
