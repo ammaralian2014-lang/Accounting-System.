@@ -9656,9 +9656,7 @@ class _HomePageState extends State<HomePage> {
               child: pw.Directionality(
                 textDirection: pw.TextDirection.rtl,
                 child: pw.Column(
-                  crossAxisAlignment: a4Pdf
-                      ? a4CrossAlignment
-                      : pw.CrossAxisAlignment.stretch,
+                  crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                   children: [
                     pw.Container(
                       width: a4Pdf ? 420 : paperWidth - (margin * 2),
@@ -9678,8 +9676,10 @@ class _HomePageState extends State<HomePage> {
                             .asMap()
                             .entries
                             .map(
-                              (entry) => pw.Text(
-                                entry.value,
+                              (entry) => pw.SizedBox(
+                                width: a4Pdf ? 420 : paperWidth - (margin * 2),
+                                child: pw.Text(
+                                  entry.value,
                                 textAlign: invoiceHeaderAlignment == 'يمين'
                                     ? pw.TextAlign.right
                                     : invoiceHeaderAlignment == 'يسار'
@@ -9694,6 +9694,7 @@ class _HomePageState extends State<HomePage> {
                                       ? pw.FontWeight.bold
                                       : pw.FontWeight.normal,
                                   color: invoiceHeaderColor,
+                                ),
                                 ),
                               ),
                             )
