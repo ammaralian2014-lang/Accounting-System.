@@ -10,7 +10,7 @@ import 'package:flutter_classic_bluetooth/flutter_classic_bluetooth.dart';
 /// and acknowledging operationIds only after durable local persistence.
 class BluetoothSyncService {
   BluetoothSyncService({FlutterClassicBluetooth? bluetooth})
-      : _bluetooth = bluetooth ?? FlutterClassicBluetooth();
+    : _bluetooth = bluetooth ?? FlutterClassicBluetooth();
 
   static const String serviceName = 'BusinessAccountingSync';
   static const String serviceUuid = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
@@ -19,7 +19,8 @@ class BluetoothSyncService {
   BtcServerSocket? _server;
   final Map<String, BtcConnection> _connections = {};
   final Map<String, StreamSubscription<String>> _subscriptions = {};
-  final Map<String, StreamSubscription<BtcConnectionState>> _stateSubscriptions = {};
+  final Map<String, StreamSubscription<BtcConnectionState>>
+  _stateSubscriptions = {};
   final StreamController<BluetoothSyncEvent> _events =
       StreamController<BluetoothSyncEvent>.broadcast();
   bool _disposed = false;
@@ -32,18 +33,25 @@ class BluetoothSyncService {
   bool get isServerRunning => _server != null;
   int get connectedPeers => _connections.length;
 
-  Future<void> requestPermissions({Set<BtcPermission> permissions = const {BtcPermission.connect}}) async {
+  Future<void> requestPermissions({
+    Set<BtcPermission> permissions = const {BtcPermission.connect},
+  }) async {
     final status = await _bluetooth.checkPermissions(permissions: permissions);
     if (status == BtcPermissionStatus.granted ||
-        status == BtcPermissionStatus.notRequired) return;
-    final requested = await _bluetooth.requestPermissions(permissions: permissions);
+        status == BtcPermissionStatus.notRequired)
+      return;
+    final requested = await _bluetooth.requestPermissions(
+      permissions: permissions,
+    );
     if (requested != BtcPermissionStatus.granted &&
         requested != BtcPermissionStatus.notRequired) {
       throw StateError('لم يتم منح أذونات البلوتوث المطلوبة');
     }
   }
 
-  Future<bool> ensureBluetoothEnabled({Set<BtcPermission> permissions = const {BtcPermission.connect}}) async {
+  Future<bool> ensureBluetoothEnabled({
+    Set<BtcPermission> permissions = const {BtcPermission.connect},
+  }) async {
     await requestPermissions(permissions: permissions);
     if (await _bluetooth.isEnabled()) return true;
     final caps = await _bluetooth.getPlatformCapabilities();
@@ -52,7 +60,9 @@ class BluetoothSyncService {
   }
 
   Future<void> startListening() async {
-    if (!await ensureBluetoothEnabled(permissions: const {BtcPermission.connect})) {
+    if (!await ensureBluetoothEnabled(
+      permissions: const {BtcPermission.connect},
+    )) {
       throw StateError('يرجى تشغيل البلوتوث من إعدادات الجهاز');
     }
     if (_server != null) return;
@@ -63,9 +73,8 @@ class BluetoothSyncService {
     );
     _server!.connections.listen(
       (connection) => _attach(connection),
-      onError: (Object error) => _events.add(
-        BluetoothSyncEvent.error(error.toString()),
-      ),
+      onError: (Object error) =>
+          _events.add(BluetoothSyncEvent.error(error.toString())),
     );
     _events.add(const BluetoothSyncEvent.serverStarted());
   }
@@ -76,8 +85,12 @@ class BluetoothSyncService {
     if (caps.canSetDiscoverable) await _bluetooth.setDiscoverable(seconds);
   }
 
-  Future<List<BtcDevice>> discover({Duration timeout = const Duration(seconds: 12)}) async {
-    if (!await ensureBluetoothEnabled(permissions: const {BtcPermission.scan, BtcPermission.connect})) {
+  Future<List<BtcDevice>> discover({
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    if (!await ensureBluetoothEnabled(
+      permissions: const {BtcPermission.scan, BtcPermission.connect},
+    )) {
       throw StateError('يرجى تشغيل البلوتوث من إعدادات الجهاز');
     }
     return _bluetooth.scan(timeout: timeout);
@@ -86,13 +99,16 @@ class BluetoothSyncService {
   Future<void> connectTo(String address, {bool enableIfDisabled = true}) async {
     await requestPermissions(permissions: const {BtcPermission.connect});
     if (!await _bluetooth.isEnabled()) {
-      if (!enableIfDisabled) throw StateError('البلوتوث متوقف؛ شغّله لاستئناف المزامنة');
+      if (!enableIfDisabled)
+        throw StateError('البلوتوث متوقف؛ شغّله لاستئناف المزامنة');
       final caps = await _bluetooth.getPlatformCapabilities();
       if (!caps.canEnableBluetooth || !await _bluetooth.enableBluetooth()) {
         throw StateError('يرجى تشغيل البلوتوث من إعدادات الجهاز');
       }
     }
-    final existing = _connections.values.any((c) => c.address == address && c.isConnected);
+    final existing = _connections.values.any(
+      (c) => c.address == address && c.isConnected,
+    );
     if (existing) return;
     final caps = await _bluetooth.getPlatformCapabilities();
     if (caps.canBondDevices) {
@@ -111,7 +127,10 @@ class BluetoothSyncService {
     _attach(connection);
   }
 
-  Future<void> rememberPeerAndAutoReconnect(String address, {required String storageKey}) async {
+  Future<void> rememberPeerAndAutoReconnect(
+    String address, {
+    required String storageKey,
+  }) async {
     _preferredPeerAddress = address;
     _preferredPeerStorageKey = storageKey;
     final prefs = await SharedPreferences.getInstance();
@@ -132,8 +151,14 @@ class BluetoothSyncService {
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer.periodic(const Duration(seconds: 8), (_) async {
       final address = _preferredPeerAddress;
-      if (_disposed || _reconnectInProgress || address == null || address.isEmpty) return;
-      final connected = _connections.values.any((c) => c.address == address && c.isConnected);
+      if (_disposed ||
+          _reconnectInProgress ||
+          address == null ||
+          address.isEmpty)
+        return;
+      final connected = _connections.values.any(
+        (c) => c.address == address && c.isConnected,
+      );
       if (connected) return;
       _reconnectInProgress = true;
       try {
@@ -162,14 +187,18 @@ class BluetoothSyncService {
         try {
           final decoded = jsonDecode(line);
           if (decoded is Map<String, dynamic>) {
-            _events.add(BluetoothSyncEvent.message(
-              key,
-              connection.address,
-              Map<String, dynamic>.from(decoded),
-            ));
+            _events.add(
+              BluetoothSyncEvent.message(
+                key,
+                connection.address,
+                Map<String, dynamic>.from(decoded),
+              ),
+            );
           }
         } catch (error) {
-          _events.add(BluetoothSyncEvent.error('رسالة مزامنة غير صالحة: $error'));
+          _events.add(
+            BluetoothSyncEvent.error('رسالة مزامنة غير صالحة: $error'),
+          );
         }
       },
       onError: (Object error) => _events.add(
@@ -178,12 +207,17 @@ class BluetoothSyncService {
       onDone: () => _removeConnection(key),
     );
     _stateSubscriptions.remove(key)?.cancel();
-    _stateSubscriptions[key] = connection.stateStream.listen((state) {
-      if (state == BtcConnectionState.disconnected) _removeConnection(key);
-    }, onError: (Object error) {
-      _events.add(BluetoothSyncEvent.error('تعذر متابعة حالة الاتصال: $error'));
-      _removeConnection(key);
-    });
+    _stateSubscriptions[key] = connection.stateStream.listen(
+      (state) {
+        if (state == BtcConnectionState.disconnected) _removeConnection(key);
+      },
+      onError: (Object error) {
+        _events.add(
+          BluetoothSyncEvent.error('تعذر متابعة حالة الاتصال: $error'),
+        );
+        _removeConnection(key);
+      },
+    );
   }
 
   Future<void> send(String connectionId, Map<String, dynamic> message) async {
@@ -261,28 +295,27 @@ class BluetoothSyncService {
 
 @immutable
 class BluetoothSyncEvent {
-  const BluetoothSyncEvent._(this.type, {
+  const BluetoothSyncEvent._(
+    this.type, {
     this.connectionId,
     this.address,
     this.payload,
     this.messageText,
   });
 
-  const BluetoothSyncEvent.serverStarted()
-      : this._('serverStarted');
-  const BluetoothSyncEvent.serverStopped()
-      : this._('serverStopped');
+  const BluetoothSyncEvent.serverStarted() : this._('serverStarted');
+  const BluetoothSyncEvent.serverStopped() : this._('serverStopped');
   const BluetoothSyncEvent.connected(String id, String address)
-      : this._('connected', connectionId: id, address: address);
+    : this._('connected', connectionId: id, address: address);
   const BluetoothSyncEvent.disconnected(String id, String address)
-      : this._('disconnected', connectionId: id, address: address);
+    : this._('disconnected', connectionId: id, address: address);
   const BluetoothSyncEvent.message(
     String id,
     String address,
     Map<String, dynamic> payload,
   ) : this._('message', connectionId: id, address: address, payload: payload);
   const BluetoothSyncEvent.error(String text)
-      : this._('error', messageText: text);
+    : this._('error', messageText: text);
 
   final String type;
   final String? connectionId;
