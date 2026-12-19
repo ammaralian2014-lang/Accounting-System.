@@ -374,7 +374,17 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           const SizedBox(height: 8), Text(setup ? 'أنشئ حساب المدير للبدء باستخدام النظام.' : 'أدخل بيانات حسابك للمتابعة.'),
           const SizedBox(height: 20),
           if (setup) ...[
-            TextField(controller: _managerName, decoration: _dec('اسم مستخدم المدير')),
+            TextField(
+              controller: _managerName,
+              decoration: _dec('اسم مستخدم المدير'),
+              textDirection: TextDirection.ltr,
+              textAlign: TextAlign.left,
+              textCapitalization: TextCapitalization.none,
+              autocorrect: false,
+              enableSuggestions: false,
+              smartDashesType: SmartDashesType.disabled,
+              smartQuotesType: SmartQuotesType.disabled,
+            ),
             const SizedBox(height: 12), TextField(controller: _managerPass, obscureText: true, decoration: _dec('كلمة مرور المدير')),
             const SizedBox(height: 12), TextField(controller: _managerPass2, obscureText: true, decoration: _dec('تأكيد كلمة المرور')),
           ] else ...[
