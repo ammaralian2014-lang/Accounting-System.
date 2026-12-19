@@ -2340,6 +2340,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _authorizeSyncDevice(
     String connectionId,
     String remoteId,
+    String peerAddress,
     Map<String, dynamic> hello,
   ) async {
     final prefs = await SharedPreferences.getInstance();
@@ -2450,7 +2451,8 @@ class _HomePageState extends State<HomePage> {
           existing['accountId']?.toString() == accountId &&
           existing['managerUsername']?.toString().trim().toLowerCase() ==
               managerUsername &&
-          existing['workspaceId']?.toString().trim() == workspace;
+          existing['workspaceId']?.toString().trim() == workspace &&
+          existing['deviceAddress']?.toString() == peerAddress;
       final suppliedToken = hello['pairingToken']?.toString() ?? '';
       if (alreadyLinkedToThisManager &&
           storedToken != null &&
@@ -2587,6 +2589,7 @@ class _HomePageState extends State<HomePage> {
         'active': true,
         'accountId': accountId,
         'deviceId': remoteId,
+        'deviceAddress': peerAddress,
         'managerUsername': managerUsername,
         'workspaceId': workspace,
         'permissions': [..._defaultEmployeePages],
@@ -2603,6 +2606,7 @@ class _HomePageState extends State<HomePage> {
       if (replacingDevice) {
         final oldDeviceId = existing['deviceId']?.toString() ?? '';
         if (oldDeviceId.isNotEmpty && oldDeviceId != remoteId) {
+          await _disconnectAuthorizedDevice(oldDeviceId);
           final oldTrusted = prefs.getStringList(trustedKey) ?? <String>[];
           oldTrusted.remove(oldDeviceId);
           await prefs.setStringList(trustedKey, oldTrusted);
@@ -2613,6 +2617,7 @@ class _HomePageState extends State<HomePage> {
         }
       }
       existing['deviceId'] = remoteId;
+      existing['deviceAddress'] = peerAddress;
     }
     await prefs.setStringList(
       _accountsStorageKey,
@@ -2717,7 +2722,48 @@ class _HomePageState extends State<HomePage> {
       key:
           'bluetooth_trusted_device_${Uri.encodeComponent(authenticatedUsername.value.trim().toLowerCase())}_$deviceId',
     );
+    await _disconnectAuthorizedDevice(deviceId);
+    final accounts = (prefs.getStringList(_accountsStorageKey) ?? <String>[])
+        .map((raw) {
+          try {
+            return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+          } catch (_) {
+            return <String, dynamic>{};
+          }
+        })
+        .toList();
+    for (final account in accounts) {
+      if (account['deviceId']?.toString() == deviceId) {
+        account.remove('deviceId');
+        account.remove('deviceAddress');
+      }
+    }
+    await prefs.setStringList(
+      _accountsStorageKey,
+      accounts.map(jsonEncode).toList(),
+    );
     if (mounted) setState(() {});
+  }
+
+  Future<void> _disconnectAuthorizedDevice(String deviceId) async {
+    final connectionIds = _authorizedSyncConnections.entries
+        .where((entry) => entry.value == deviceId)
+        .map((entry) => entry.key)
+        .toList();
+    for (final connectionId in connectionIds) {
+      _authorizedSyncConnections.remove(connectionId);
+      _incomingSnapshots.remove(connectionId);
+      _incomingSnapshotDigests.remove(connectionId);
+      _incomingSnapshotCoveredOperations.remove(connectionId);
+      _syncMessageChains.remove(connectionId);
+      _employeeVerificationPending.remove(connectionId);
+      _pendingPairingCodes.remove(connectionId);
+      final response = _pairingResponses.remove(connectionId);
+      if (response != null && !response.isCompleted) {
+        response.complete(false);
+      }
+      await _bluetoothSync.disconnect(connectionId);
+    }
   }
 
   Future<void> _resolveSyncConflict(
@@ -2929,7 +2975,22 @@ class _HomePageState extends State<HomePage> {
       final remoteId = message['deviceId']?.toString() ?? '';
       if (remoteId.isEmpty || remoteId == await _syncDeviceId()) return;
       if (authenticatedRole.value == 'manager') {
-        await _authorizeSyncDevice(connectionId, remoteId, message);
+        final peerAddress = _bluetoothSync.addressFor(connectionId) ?? '';
+        if (peerAddress.isEmpty) {
+          await _bluetoothSync.send(connectionId, {
+            'type': 'authorization',
+            'protocol': 1,
+            'approved': false,
+            'reason': 'missingBluetoothPeerAddress',
+          });
+          return;
+        }
+        await _authorizeSyncDevice(
+          connectionId,
+          remoteId,
+          peerAddress,
+          message,
+        );
       }
       return;
     }
