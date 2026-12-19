@@ -2774,6 +2774,7 @@ class _HomePageState extends State<HomePage> {
     for (final connectionId in connectionIds) {
       _authorizedSyncConnections.remove(connectionId);
       _syncConnectionDeviceIds.remove(connectionId);
+      _approvalDialogsOpen.remove(deviceId);
       _incomingSnapshots.remove(connectionId);
       _incomingSnapshotDigests.remove(connectionId);
       _incomingSnapshotCoveredOperations.remove(connectionId);
