@@ -9424,10 +9424,13 @@ class _HomePageState extends State<HomePage> {
     return doc.save();
   }
 
-  Future<void> printSalesInvoiceDirect(Map<String, dynamic> invoice) async {
+  Future<void> printSalesInvoiceDirect(
+    Map<String, dynamic> invoice, {
+    String? paperSize,
+  }) async {
     final connection = settings['invoicePrinterType']?.toString() ?? 'network';
     final address = settings['invoicePrinterAddress']?.toString().trim() ?? '';
-    final paperSetting = settings['invoicePaperSize']?.toString() ?? '';
+    final paperSetting = paperSize ?? settings['invoicePaperSize']?.toString() ?? '';
     final paperWidth = paperSetting == '58' || paperSetting == '80'
         ? paperSetting
         : (settings['invoicePaperWidth']?.toString() == '58' ? '58' : '80');
@@ -9672,6 +9675,162 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                   ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> printSalesInvoice(
+    Map<String, dynamic> invoice, {
+    bool a4Pdf = false,
+  }) async {
+    var selectedPaper = a4Pdf
+        ? 'a4'
+        : (settings['invoicePaperSize']?.toString() ??
+              settings['invoicePaperWidth']?.toString() ??
+              '80');
+    if (!['a4', 'a5', '58', '80'].contains(selectedPaper)) {
+      selectedPaper = '80';
+    }
+
+    PdfPageFormat formatFor(String size) {
+      switch (size) {
+        case 'a4':
+          return PdfPageFormat.a4;
+        case 'a5':
+          return PdfPageFormat.a5;
+        case '58':
+          return PdfPageFormat(
+            58 * PdfPageFormat.mm,
+            2000 * PdfPageFormat.mm,
+            marginAll: 4 * PdfPageFormat.mm,
+          );
+        default:
+          return PdfPageFormat(
+            80 * PdfPageFormat.mm,
+            2000 * PdfPageFormat.mm,
+            marginAll: 6 * PdfPageFormat.mm,
+          );
+      }
+    }
+
+    String paperFor(PdfPageFormat format) {
+      if ((format.width - PdfPageFormat.a4.width).abs() < 2) return 'a4';
+      if ((format.width - PdfPageFormat.a5.width).abs() < 2) return 'a5';
+      return format.width < 65 * PdfPageFormat.mm ? '58' : '80';
+    }
+
+    final invoiceName = 'invoice_${invoice['invoiceNumber'] ?? ''}.pdf';
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (previewContext) => StatefulBuilder(
+          builder: (context, setPreviewState) => Scaffold(
+            backgroundColor: const Color(0xFFE5E5E5),
+            appBar: AppBar(
+              title: const Text('معاينة وتصدير الفاتورة'),
+              centerTitle: true,
+            ),
+            body: PdfPreview(
+              key: ValueKey(selectedPaper),
+              initialPageFormat: formatFor(selectedPaper),
+              pageFormats: {
+                'A4': PdfPageFormat.a4,
+                'A5': PdfPageFormat.a5,
+                '58 mm': formatFor('58'),
+                '80 mm': formatFor('80'),
+              },
+              build: (_) => buildSalesInvoicePdf(
+                invoice,
+                paperSize: selectedPaper,
+              ),
+              allowPrinting: false,
+              allowSharing: true,
+              canChangeOrientation: true,
+              canChangePageFormat: true,
+              canDebug: false,
+              maxPageWidth: 620,
+              previewPageMargin: const EdgeInsets.all(14),
+              padding: const EdgeInsets.fromLTRB(12, 14, 12, 18),
+              scrollViewDecoration: const BoxDecoration(
+                color: Color(0xFFE5E5E5),
+              ),
+              pdfPreviewPageDecoration: const BoxDecoration(
+                color: Colors.white,
+                boxShadow: [
+                  BoxShadow(
+                    color: Color(0x22000000),
+                    blurRadius: 5,
+                    offset: Offset(0, 2),
+                  ),
+                ],
+              ),
+              onPageFormatChanged: (format) {
+                final nextPaper = paperFor(format);
+                if (nextPaper != selectedPaper) {
+                  setPreviewState(() => selectedPaper = nextPaper);
+                }
+              },
+              pdfFileName: invoiceName,
+              actions: [
+                IconButton(
+                  tooltip: 'حفظ PDF',
+                  icon: const Icon(Icons.save_alt),
+                  onPressed: () async {
+                    try {
+                      final bytes = await buildSalesInvoicePdf(
+                        invoice,
+                        paperSize: selectedPaper,
+                      );
+                      await FilePicker.platform.saveFile(
+                        dialogTitle: 'حفظ الفاتورة PDF',
+                        fileName: invoiceName,
+                        bytes: bytes,
+                        type: FileType.custom,
+                        allowedExtensions: const ['pdf'],
+                      );
+                    } catch (error) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('تعذر حفظ PDF: $error')),
+                        );
+                      }
+                    }
+                  },
+                ),
+                IconButton(
+                  tooltip: settings['invoicePrintMethod'] == 'thermal'
+                      ? 'طباعة مباشرة'
+                      : 'طباعة عبر أندرويد',
+                  icon: const Icon(Icons.print),
+                  onPressed: () async {
+                    if (settings['invoicePrintMethod'] == 'thermal') {
+                      await printSalesInvoiceDirect(
+                        invoice,
+                        paperSize: selectedPaper,
+                      );
+                      return;
+                    }
+                    try {
+                      final bytes = await buildSalesInvoicePdf(
+                        invoice,
+                        paperSize: selectedPaper,
+                      );
+                      await Printing.layoutPdf(
+                        onLayout: (_) async => bytes,
+                        name: invoiceName,
+                      );
+                    } catch (error) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('تعذرت الطباعة: $error')),
+                        );
+                      }
+                    }
+                  },
                 ),
               ],
             ),
