@@ -10054,7 +10054,7 @@ class _HomePageState extends State<HomePage> {
                     if (discount > 0)
                       _receiptTotalLine(font, 'الحسم', money(discount), totalsSize, color: invoiceBodyColor),
                     _receiptTotalLine(font, 'الإجمالي بعد الحسم', money(netTotal), totalsSize, bold: true, color: invoiceBodyColor),
-                    if (invoice['payment'] == 'آجل' && previous > 0.000001)
+                    if (previous > 0.000001)
                       _receiptTotalLine(
                         font,
                         'رصيد سابق',
@@ -10474,6 +10474,18 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final sale = keyName == 'sales';
+    final invoiceRowsForEdit = (invoice['rows'] as List?) ?? const [];
+    final priorDebtPaidForInvoice = n(
+      invoice['previousDebtPaidAmount'] ??
+          (invoiceRowsForEdit.isNotEmpty &&
+                  invoiceRowsForEdit.first is Map
+              ? invoiceRowsForEdit.first['previousDebtPaidAmount']
+              : 0),
+    );
+    if (sale && priorDebtPaidForInvoice > 0.000001) {
+      msg('لا يمكن تعديل هذه الفاتورة حالياً لأنها تضمنت تحصيل جزء من رصيد سابق، حتى لا يتأثر سجل تسديد الديون.');
+      return;
+    }
     final invoiceId = invoice['invoiceId']?.toString();
     if (invoiceId == null || invoiceId.isEmpty) {
       msg(
