@@ -784,44 +784,41 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                           style: Theme.of(context).textTheme.titleLarge,
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          'أدخل بيانات حسابك للمتابعة.',
-                        ),
+                        Text('أدخل بيانات حسابك للمتابعة.'),
                         const SizedBox(height: 20),
-                          TextField(
-                            controller: _user,
-                            decoration: _dec('اسم المستخدم'),
-                            textInputAction: TextInputAction.next,
-                            onChanged: (value) async {
-                              final prefs =
-                                  await SharedPreferences.getInstance();
-                              await prefs.setString(
-                                _savedLoginUsernameKey,
-                                value.trim().toLowerCase(),
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _pass,
-                            obscureText: !_showLoginPass,
-                            decoration: _dec('كلمة المرور').copyWith(
-                              suffixIcon: IconButton(
-                                tooltip: _showLoginPass
-                                    ? 'إخفاء كلمة المرور'
-                                    : 'إظهار كلمة المرور',
-                                onPressed: () => setState(
-                                  () => _showLoginPass = !_showLoginPass,
-                                ),
-                                icon: Icon(
-                                  _showLoginPass
-                                      ? Icons.visibility_off
-                                      : Icons.visibility,
-                                ),
+                        TextField(
+                          controller: _user,
+                          decoration: _dec('اسم المستخدم'),
+                          textInputAction: TextInputAction.next,
+                          onChanged: (value) async {
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setString(
+                              _savedLoginUsernameKey,
+                              value.trim().toLowerCase(),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _pass,
+                          obscureText: !_showLoginPass,
+                          decoration: _dec('كلمة المرور').copyWith(
+                            suffixIcon: IconButton(
+                              tooltip: _showLoginPass
+                                  ? 'إخفاء كلمة المرور'
+                                  : 'إظهار كلمة المرور',
+                              onPressed: () => setState(
+                                () => _showLoginPass = !_showLoginPass,
+                              ),
+                              icon: Icon(
+                                _showLoginPass
+                                    ? Icons.visibility_off
+                                    : Icons.visibility,
                               ),
                             ),
-                            onSubmitted: (_) => _login(),
                           ),
+                          onSubmitted: (_) => _login(),
+                        ),
                         if (!permanentLicenseActive.value) ...[
                           const Divider(height: 28),
                           Row(
@@ -894,33 +891,32 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                             ),
                           ),
                         CheckboxListTile(
-                            contentPadding: EdgeInsets.zero,
-                            value: _rememberLogin,
-                            onChanged: (value) async {
-                              final enabled = value == true;
-                              final prefs =
-                                  await SharedPreferences.getInstance();
-                              await prefs.setBool(_rememberLoginKey, enabled);
-                              if (!enabled) {
-                                await _licenseSecureStorage.delete(
-                                  key: _savedLoginPasswordKey,
-                                );
-                              }
-                              if (!mounted) return;
-                              setState(() {
-                                _rememberLogin = enabled;
-                                if (!enabled) _pass.clear();
-                                _error = enabled
-                                    ? 'سيتم حفظ كلمة المرور بشكل آمن بعد تسجيل الدخول التالي.'
-                                    : 'تم إيقاف تذكر كلمة المرور.';
-                              });
-                            },
-                            title: const Text('تذكر بيانات تسجيل الدخول'),
-                            subtitle: const Text(
-                              'يحفظ كلمة المرور بشكل مشفّر ويملؤها تلقائياً عند تسجيل الدخول، مع استمرار القفل بعد 5 دقائق وطلب الضغط على دخول.',
-                            ),
-                            controlAffinity: ListTileControlAffinity.leading,
+                          contentPadding: EdgeInsets.zero,
+                          value: _rememberLogin,
+                          onChanged: (value) async {
+                            final enabled = value == true;
+                            final prefs = await SharedPreferences.getInstance();
+                            await prefs.setBool(_rememberLoginKey, enabled);
+                            if (!enabled) {
+                              await _licenseSecureStorage.delete(
+                                key: _savedLoginPasswordKey,
+                              );
+                            }
+                            if (!mounted) return;
+                            setState(() {
+                              _rememberLogin = enabled;
+                              if (!enabled) _pass.clear();
+                              _error = enabled
+                                  ? 'سيتم حفظ كلمة المرور بشكل آمن بعد تسجيل الدخول التالي.'
+                                  : 'تم إيقاف تذكر كلمة المرور.';
+                            });
+                          },
+                          title: const Text('تذكر بيانات تسجيل الدخول'),
+                          subtitle: const Text(
+                            'يحفظ كلمة المرور بشكل مشفّر ويملؤها تلقائياً عند تسجيل الدخول، مع استمرار القفل بعد 5 دقائق وطلب الضغط على دخول.',
                           ),
+                          controlAffinity: ListTileControlAffinity.leading,
+                        ),
                         if (_error.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 12),
@@ -4790,7 +4786,9 @@ class _HomePageState extends State<HomePage> {
                         decoration: BoxDecoration(
                           color: cream,
                           borderRadius: BorderRadius.circular(13),
-                          border: Border.all(color: gold.withValues(alpha: .65)),
+                          border: Border.all(
+                            color: gold.withValues(alpha: .65),
+                          ),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5068,7 +5066,9 @@ class _HomePageState extends State<HomePage> {
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(13),
-                          border: Border.all(color: gold.withValues(alpha: .55)),
+                          border: Border.all(
+                            color: gold.withValues(alpha: .55),
+                          ),
                         ),
                         child: Column(
                           children: [
@@ -8299,7 +8299,7 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     try {
-        // النسخة الاحتياطية تخص الحساب الحالي فقط ولا تتضمن حسابات الدخول الأخرى.
+      // النسخة الاحتياطية تخص الحساب الحالي فقط ولا تتضمن حسابات الدخول الأخرى.
       // لا تُصدّر رخصة الجهاز أو تاريخ التجربة لأنهما مرتبطان بالجهاز.
       final payload = <String, dynamic>{
         'app': 'business_accounting_system',
