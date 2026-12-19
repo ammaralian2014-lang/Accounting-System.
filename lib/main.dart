@@ -9574,18 +9574,30 @@ class _HomePageState extends State<HomePage> {
                           : invoiceHeaderAlignment == 'يسار'
                           ? pw.Alignment.centerLeft
                           : pw.Alignment.center,
-                      child: pw.Text(
-                        invoiceHeaderText,
-                        textAlign: invoiceHeaderAlignment == 'يمين'
-                            ? pw.TextAlign.right
+                      child: pw.Column(
+                        crossAxisAlignment: invoiceHeaderAlignment == 'يمين'
+                            ? pw.CrossAxisAlignment.end
                             : invoiceHeaderAlignment == 'يسار'
-                            ? pw.TextAlign.left
-                            : pw.TextAlign.center,
-                        style: pw.TextStyle(
-                          font: font,
-                          fontSize: invoiceHeaderSize,
-                          color: invoiceHeaderColor,
-                        ),
+                            ? pw.CrossAxisAlignment.start
+                            : pw.CrossAxisAlignment.center,
+                        children: invoiceHeaderText.split('\\n').asMap().entries.map((entry) =>
+                          pw.Text(
+                            entry.value,
+                            textAlign: invoiceHeaderAlignment == 'يمين'
+                                ? pw.TextAlign.right
+                                : invoiceHeaderAlignment == 'يسار'
+                                ? pw.TextAlign.left
+                                : pw.TextAlign.center,
+                            style: pw.TextStyle(
+                              font: font,
+                              fontSize: entry.key == 0 ? storeTitleSize : invoiceHeaderSize,
+                              fontWeight: entry.key == 0
+                                  ? pw.FontWeight.bold
+                                  : pw.FontWeight.normal,
+                              color: invoiceHeaderColor,
+                            ),
+                          ),
+                        ).toList(),
                       ),
                     ),
                     pw.Divider(thickness: .7),
@@ -16024,7 +16036,6 @@ class _HomePageState extends State<HomePage> {
                     ('details', 'معلومات الفاتورة'),
                     ('table', 'جدول الأصناف'),
                     ('totals', 'الإجماليات'),
-                    ('footer', 'النص الختامي'),
                   ].map((entry) => Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: TextField(
@@ -16142,7 +16153,7 @@ class _HomePageState extends State<HomePage> {
                   'details': readSize('details', 8.5),
                   'table': readSize('table', 7.5),
                   'totals': readSize('totals', 8.5),
-                  'footer': readSize('footer', 10),
+                  'footer': footerSize,
                 };
                 settings['invoicePaperWidth'] = invoicePaperWidth;
                 settings['invoiceDefaultPrintFormat'] = invoiceDefaultPrintFormat;
