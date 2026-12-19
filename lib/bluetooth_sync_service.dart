@@ -25,6 +25,7 @@ class BluetoothSyncService {
   bool _disposed = false;
   Timer? _reconnectTimer;
   String? _preferredPeerAddress;
+  String? _preferredPeerStorageKey;
   bool _reconnectInProgress = false;
 
   Stream<BluetoothSyncEvent> get events => _events.stream;
@@ -110,16 +111,18 @@ class BluetoothSyncService {
     _attach(connection);
   }
 
-  Future<void> rememberPeerAndAutoReconnect(String address) async {
+  Future<void> rememberPeerAndAutoReconnect(String address, {required String storageKey}) async {
     _preferredPeerAddress = address;
+    _preferredPeerStorageKey = storageKey;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('bluetooth_sync_manager_address', address);
+    await prefs.setString(storageKey, address);
     _startReconnectLoop();
   }
 
-  Future<void> resumeAutoReconnect() async {
+  Future<void> resumeAutoReconnect({required String storageKey}) async {
+    _preferredPeerStorageKey = storageKey;
     final prefs = await SharedPreferences.getInstance();
-    final address = prefs.getString('bluetooth_sync_manager_address') ?? '';
+    final address = prefs.getString(storageKey) ?? '';
     if (address.isEmpty) return;
     _preferredPeerAddress = address;
     _startReconnectLoop();
