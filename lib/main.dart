@@ -9876,7 +9876,6 @@ class _HomePageState extends State<HomePage> {
       printBytes.addAll(generator.feed(2));
       printBytes.addAll(generator.cut());
 
-
       // Android Bluetooth printers may finish connecting asynchronously.
       if (printerType == PrinterType.bluetooth) {
         await Future<void>.delayed(const Duration(milliseconds: 1000));
