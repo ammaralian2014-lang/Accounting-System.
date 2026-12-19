@@ -9053,13 +9053,13 @@ class _HomePageState extends State<HomePage> {
                 a4Pdf: settings['invoiceDefaultPrintFormat'] == 'a4',
               ),
               icon: const Icon(Icons.preview),
-              label: const Text('معاينة قبل الطباعة'),
+              label: const Text('تصدير'),
             ),
             if (settings['invoicePrintMethod'] == 'thermal')
               FilledButton.icon(
                 onPressed: () => printSalesInvoiceDirect(invoice),
                 icon: const Icon(Icons.print),
-                label: const Text('طباعة مباشرة'),
+                label: const Text('طباعة'),
               )
             else
               FilledButton.icon(
@@ -9078,7 +9078,7 @@ class _HomePageState extends State<HomePage> {
                   }
                 },
                 icon: const Icon(Icons.print),
-                label: const Text('طباعة عبر أندرويد'),
+                label: const Text('طباعة'),
               ),
           ],
           TextButton(
@@ -9428,6 +9428,10 @@ class _HomePageState extends State<HomePage> {
     Map<String, dynamic> invoice, {
     String? paperSize,
   }) async {
+    if (settings['invoicePrintMethod'] != 'thermal') {
+      msg('طريقة الطباعة المحددة هي عبر أندرويد. غيّر الطريقة إلى حرارية لاستخدام الطابعة المباشرة.');
+      return;
+    }
     final connection = settings['invoicePrinterType']?.toString() ?? 'network';
     final address = settings['invoicePrinterAddress']?.toString().trim() ?? '';
     final paperSetting =
@@ -9585,7 +9589,9 @@ class _HomePageState extends State<HomePage> {
               title: const Text('معاينة وتصدير الفاتورة'),
               centerTitle: true,
             ),
-            body: PdfPreview(
+            body: SafeArea(
+              bottom: true,
+              child: PdfPreview(
               key: ValueKey(selectedPaper),
               initialPageFormat: formatFor(selectedPaper),
               pageFormats: {
@@ -9689,6 +9695,7 @@ class _HomePageState extends State<HomePage> {
                   },
                 ),
               ],
+              ),
             ),
           ),
         ),
