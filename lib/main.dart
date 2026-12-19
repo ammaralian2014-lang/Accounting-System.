@@ -377,9 +377,25 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       );
   }
 
+  Future<void> _openCreateAccountFlow() async {
+    if (!mounted) return;
+    try {
+      await _showCreateAccountOptionsDialog();
+    } catch (error, stackTrace) {
+      debugPrint('Create account flow failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      if (mounted) {
+        setState(() {
+          _error = 'تعذر فتح إنشاء الحساب. أغلق الرسالة وحاول مجدداً.';
+        });
+      }
+    }
+  }
+
   Future<void> _showCreateAccountOptionsDialog() async {
     final selected = await showDialog<String>(
       context: context,
+      useRootNavigator: true,
       builder: (dialogContext) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
@@ -951,12 +967,20 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: _showCreateAccountOptionsDialog,
-                            icon: const Icon(Icons.person_add_alt_1),
-                            label: const Text('إنشاء حساب جديد'),
+                        TextButton(
+                          onPressed: _openCreateAccountFlow,
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: const Text(
+                            'إنشاء حساب',
+                            style: TextStyle(fontSize: 12),
                           ),
                         ),
                         const SizedBox(height: 8),
