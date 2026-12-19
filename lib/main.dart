@@ -4544,6 +4544,9 @@ class _HomePageState extends State<HomePage> {
     if (sale && selectedParty == 'زبون نقدي') payment = 'نقدي';
     partyController.text = selectedParty;
     int pageIndex = 0;
+    bool scannerActive = false;
+    int scannedBarcodeCount = 0;
+    bool scanSuccessFlash = false;
     bool paidTouched = false;
     final lines = <Map<String, dynamic>>[];
     final initialRows = initialInvoice?['rows'];
@@ -4972,187 +4975,233 @@ class _HomePageState extends State<HomePage> {
             });
           }
 
-          Future<void> scanInvoiceItemsContinuously() async {
-            var processingBarcode = false;
-            String? lastScannedCode;
-            DateTime? lastScannedAt;
-            await showDialog<void>(
-              context: context,
-              barrierDismissible: false,
-              builder: (scannerContext) => AlertDialog(
-                title: const Text('المسح المتتابع للأصناف'),
-                content: SizedBox(
-                  width: 360,
-                  height: 340,
-                  child: Column(
-                    children: [
-                      const Text(
-                        'امسح الصنف الأول، ثم امسح الصنف التالي مباشرة. '
-                        'سيُضاف الصنف السابق تلقائياً إلى الفاتورة.',
-                        textAlign: TextAlign.center,
+          void showBarcodeSuccess() {
+            refresh(() => scanSuccessFlash = true);
+            Future.delayed(const Duration(milliseconds: 420), () {
+              if (mounted && scannerActive) {
+                refresh(() => scanSuccessFlash = false);
+              }
+            });
+          }
+
+          void handleInvoiceBarcode(String code) {
+            final matchedRecord = findItemByBarcode(code);
+            if (matchedRecord == null) {
+              msg('لا يوجد صنف مسجل برقم الصنف: $code');
+              return;
+            }
+            final nextChoice = invoiceChoice(matchedRecord);
+            final nextItem = itemFromInvoiceChoice(nextChoice, items);
+            if (nextItem == null) {
+              msg('الصنف غير متاح للاختيار في هذه الفاتورة');
+              return;
+            }
+
+            // تكرار قراءة نفس الصنف المحدد يزيد الكمية دون إنشاء سطر جديد.
+            if (selectedChoice == nextChoice) {
+              refresh(() {
+                quantityController.text =
+                    (n(quantityController.text) + 1).toString();
+              });
+              scannedBarcodeCount++;
+              showBarcodeSuccess();
+              return;
+            }
+
+            // عند الانتقال إلى باركود مختلف، احفظ بيانات الصنف السابق أولاً.
+            if (selectedChoice != null) {
+              final currentItem = itemFromInvoiceChoice(selectedChoice!, items);
+              final currentQuantity = n(quantityController.text);
+              final currentPrice = n(priceController.text);
+              final currentUnit = selectedUnit ??
+                  currentItem?['unit']?.toString() ??
+                  defaultUnit;
+              final currentFactor = unitFactor(
+                currentItem == null
+                    ? null
+                    : findItem(
+                        currentItem['name'].toString(),
+                        normalizeType(currentItem['type']),
                       ),
-                      const SizedBox(height: 10),
-                      Expanded(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: MobileScanner(
-                            onDetect: (capture) {
-                              if (processingBarcode ||
-                                  capture.barcodes.isEmpty) {
-                                return;
-                              }
-                              final code = capture.barcodes.first.rawValue
-                                  ?.trim();
-                              if (code == null || code.isEmpty) return;
-                              final now = DateTime.now();
-                              if (lastScannedCode == code &&
-                                  lastScannedAt != null &&
-                                  now.difference(lastScannedAt!) <
-                                      const Duration(milliseconds: 1300)) {
-                                return;
-                              }
-                              processingBarcode = true;
-                              lastScannedCode = code;
-                              lastScannedAt = now;
+                currentUnit,
+              );
+              if (currentItem == null ||
+                  currentQuantity <= 0 ||
+                  currentPrice <= 0 ||
+                  currentFactor <= 0) {
+                msg('أدخل كمية وسعر صحيحين للصنف السابق قبل مسح التالي');
+                return;
+              }
 
-                              final matchedRecord = findItemByBarcode(code);
-                              if (matchedRecord == null) {
-                                msg('لا يوجد صنف مسجل برقم الصنف: $code');
-                                processingBarcode = false;
-                                return;
-                              }
-                              final nextChoice = invoiceChoice(matchedRecord);
-                              final nextItem = itemFromInvoiceChoice(
-                                nextChoice,
-                                items,
-                              );
-                              if (nextItem == null) {
-                                msg('الصنف غير متاح للاختيار في هذه الفاتورة');
-                                processingBarcode = false;
-                                return;
-                              }
+              if (sale) {
+                final currentName = currentItem['name'].toString();
+                final currentType = normalizeType(currentItem['type']);
+                final requestedBase = currentQuantity / currentFactor;
+                final alreadyAdded = lines
+                    .where((line) =>
+                        line['name'] == currentName &&
+                        normalizeType(line['type']) == currentType)
+                    .fold<double>(
+                      0,
+                      (sum, line) =>
+                          sum + n(line['baseQuantity'] ?? line['quantity']),
+                    );
+                final available = stock(currentName, currentType) - alreadyAdded;
+                if (requestedBase > available + 0.0000001) {
+                  msg(
+                    'الكمية المطلوبة من $currentName غير متوفرة. '
+                    'المتاح: ${available.toStringAsFixed(3)}',
+                  );
+                  return;
+                }
+              }
 
-                              // عند قراءة باركود جديد، اعتمد بيانات الصنف السابق
-                              // وأضفه قبل تحميل بيانات الصنف الجديد.
-                              if (selectedChoice != null) {
-                                final currentItem = itemFromInvoiceChoice(
-                                  selectedChoice,
-                                  items,
-                                );
-                                final currentQuantity = n(
-                                  quantityController.text,
-                                );
-                                final currentPrice = n(priceController.text);
-                                final currentUnit =
-                                    selectedUnit ??
-                                    currentItem?['unit']?.toString() ??
-                                    defaultUnit;
-                                final currentFactor = unitFactor(
-                                  currentItem == null
-                                      ? null
-                                      : findItem(
-                                          currentItem['name'].toString(),
-                                          normalizeType(currentItem['type']),
-                                        ),
-                                  currentUnit,
-                                );
-                                if (currentItem == null ||
-                                    currentQuantity <= 0 ||
-                                    currentPrice <= 0 ||
-                                    currentFactor <= 0) {
-                                  msg(
-                                    'أدخل كمية وسعر صحيحين للصنف السابق قبل مسح التالي',
-                                  );
-                                  processingBarcode = false;
-                                  return;
-                                }
-                                if (sale) {
-                                  final currentName = currentItem['name']
-                                      .toString();
-                                  final currentType = normalizeType(
-                                    currentItem['type'],
-                                  );
-                                  final requestedBase =
-                                      currentQuantity / currentFactor;
-                                  final alreadyAdded = lines
-                                      .where(
-                                        (line) =>
-                                            line['name'] == currentName &&
-                                            normalizeType(line['type']) ==
-                                                currentType,
-                                      )
-                                      .fold<double>(
-                                        0,
-                                        (sum, line) =>
-                                            sum +
-                                            n(
-                                              line['baseQuantity'] ??
-                                                  line['quantity'],
-                                            ),
-                                      );
-                                  final available =
-                                      stock(currentName, currentType) -
-                                      alreadyAdded;
-                                  if (requestedBase > available + 0.0000001) {
-                                    msg(
-                                      'الكمية المطلوبة من $currentName غير متوفرة. '
-                                      'المتاح: ${available.toStringAsFixed(3)}',
-                                    );
-                                    processingBarcode = false;
-                                    return;
-                                  }
-                                }
-                                lines.add({
-                                  'name': currentItem['name'],
-                                  'type': normalizeType(currentItem['type']),
-                                  'unit': currentUnit,
-                                  'baseUnit':
-                                      currentItem['unit'] ?? defaultUnit,
-                                  'unitFactor': currentFactor,
-                                  'quantity': currentQuantity,
-                                  'baseQuantity':
-                                      currentQuantity / currentFactor,
-                                  'price': currentPrice,
-                                  'total': currentQuantity * currentPrice,
-                                });
-                              }
+              final currentName = currentItem['name'].toString();
+              final currentType = normalizeType(currentItem['type']);
+              final existingIndex = lines.indexWhere((line) =>
+                  line['name'] == currentName &&
+                  normalizeType(line['type']) == currentType &&
+                  (line['unit']?.toString() ?? defaultUnit) == currentUnit &&
+                  (n(line['price']) - currentPrice).abs() < 0.0000001);
+              if (existingIndex >= 0) {
+                final existing = lines[existingIndex];
+                final newQuantity = n(existing['quantity']) + currentQuantity;
+                final newBaseQuantity =
+                    n(existing['baseQuantity'] ?? existing['quantity']) +
+                    currentQuantity / currentFactor;
+                lines[existingIndex] = {
+                  ...existing,
+                  'quantity': newQuantity,
+                  'baseQuantity': newBaseQuantity,
+                  'total': newQuantity * currentPrice,
+                };
+              } else {
+                lines.add({
+                  'name': currentItem['name'],
+                  'type': currentType,
+                  'unit': currentUnit,
+                  'baseUnit': currentItem['unit'] ?? defaultUnit,
+                  'unitFactor': currentFactor,
+                  'quantity': currentQuantity,
+                  'baseQuantity': currentQuantity / currentFactor,
+                  'price': currentPrice,
+                  'total': currentQuantity * currentPrice,
+                });
+              }
+            }
 
-                              final nextName = nextItem['name'].toString();
-                              final nextType = normalizeType(nextItem['type']);
-                              final nextPrice = sale
-                                  ? defaultSalePrice(nextName, nextType)
-                                  : defaultPurchasePrice(nextName, nextType);
-                              refresh(() {
-                                selectedChoice = nextChoice;
-                                selectedUnit =
-                                    nextItem['unit']?.toString() ?? defaultUnit;
-                                quantityController.text = '1';
-                                priceController.text = nextPrice == 0
-                                    ? ''
-                                    : nextPrice.toString();
-                              });
-                              processingBarcode = false;
-                            },
+            final nextName = nextItem['name'].toString();
+            final nextType = normalizeType(nextItem['type']);
+            final nextPrice = sale
+                ? defaultSalePrice(nextName, nextType)
+                : defaultPurchasePrice(nextName, nextType);
+            refresh(() {
+              selectedChoice = nextChoice;
+              selectedUnit = nextItem['unit']?.toString() ?? defaultUnit;
+              quantityController.text = '1';
+              priceController.text = nextPrice == 0 ? '' : nextPrice.toString();
+            });
+            scannedBarcodeCount++;
+            showBarcodeSuccess();
+          }
+
+          Future<void> scanInvoiceItemsContinuously() async {
+            refresh(() {
+              scannerActive = true;
+              scanSuccessFlash = false;
+            });
+          }
+
+          Widget invoiceScannerPanel() => Container(
+            margin: const EdgeInsets.fromLTRB(10, 8, 10, 2),
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: scanSuccessFlash
+                  ? Colors.green.withValues(alpha: .18)
+                  : cream,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: scanSuccessFlash ? Colors.green : gold,
+                width: scanSuccessFlash ? 2 : 1,
+              ),
+            ),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 118,
+                    height: 104,
+                    child: MobileScanner(
+                      detectionSpeed: DetectionSpeed.noDuplicates,
+                      onDetect: (capture) {
+                        if (capture.barcodes.isEmpty) return;
+                        final code =
+                            capture.barcodes.first.rawValue?.trim();
+                        if (code == null || code.isEmpty) return;
+                        handleInvoiceBarcode(code);
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            scanSuccessFlash
+                                ? Icons.check_circle
+                                : Icons.qr_code_scanner,
+                            color: scanSuccessFlash ? Colors.green : gold,
+                            size: 20,
                           ),
+                          const SizedBox(width: 6),
+                          const Expanded(
+                            child: Text(
+                              'المسح المتتابع',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        'الأصناف الممسوحة: $scannedBarcodeCount',
+                        style: TextStyle(
+                          color: scanSuccessFlash ? Colors.green.shade800 : ink,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'يمكنك تعديل السعر والكمية والكاميرا تعمل.',
+                        style: TextStyle(fontSize: 10.5),
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () => refresh(() {
+                            scannerActive = false;
+                            scanSuccessFlash = false;
+                          }),
+                          icon: const Icon(Icons.close, size: 16),
+                          label: const Text('إيقاف الكاميرا'),
                         ),
                       ),
                     ],
                   ),
                 ),
-                actions: [
-                  FilledButton.icon(
-                    onPressed: () => Navigator.pop(scannerContext),
-                    icon: const Icon(Icons.check),
-                    label: const Text('إنهاء المسح'),
-                  ),
-                ],
-              ),
-            );
-            if (mounted) itemFieldFocusNode.requestFocus();
-          }
+              ],
+            ),
+          );
 
           Widget productsPage() => Column(
             children: [
+              if (scannerActive) invoiceScannerPanel(),
               Expanded(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
