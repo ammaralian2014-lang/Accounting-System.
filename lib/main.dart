@@ -1316,9 +1316,7 @@ class BusinessAccountingApp extends StatelessWidget {
           // والأزرار مع شريط حالة Android أو أزرار التنقل السفلية.
           builder: (context, child) => Directionality(
             textDirection: TextDirection.rtl,
-            child: SafeArea(
-              child: child ?? const SizedBox.shrink(),
-            ),
+            child: SafeArea(child: child ?? const SizedBox.shrink()),
           ),
           theme: ThemeData(
             useMaterial3: true,
