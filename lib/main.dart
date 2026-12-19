@@ -17,6 +17,7 @@ import 'package:printing/printing.dart';
 import 'bluetooth_sync_service.dart';
 import 'bluetooth_sync_page.dart';
 import 'bluetooth_sync_admin_pages.dart';
+import 'sync_pairing_policy.dart';
 
 Map<String, dynamic> defaultDisplaySettings() => {
   'darkMode': false,
@@ -2865,7 +2866,9 @@ class _HomePageState extends State<HomePage> {
       final expected = _pendingPairingCodes[connectionId];
       final completer = _pairingResponses[connectionId];
       if (expected != null && completer != null && !completer.isCompleted) {
-        completer.complete(supplied == expected);
+        completer.complete(
+          SyncPairingPolicy.matchesVerificationCode(expected, supplied),
+        );
       }
       return;
     }
@@ -2947,25 +2950,31 @@ class _HomePageState extends State<HomePage> {
       final verifiedThisConnection = _employeeVerificationPending.remove(
         connectionId,
       );
-      final trustedReconnect =
-          expectedManager.isNotEmpty &&
-          expectedWorkspace.isNotEmpty &&
-          respondingManager == expectedManager &&
-          respondingWorkspace == expectedWorkspace &&
-          savedPairingToken != null &&
-          savedPairingToken.isNotEmpty &&
-          suppliedPairingToken == savedPairingToken;
+      final trustedReconnect = SyncPairingPolicy.isTrustedReconnect(
+        expectedManager: expectedManager,
+        expectedWorkspace: expectedWorkspace,
+        respondingManager: respondingManager,
+        respondingWorkspace: respondingWorkspace,
+        savedPairingToken: savedPairingToken,
+        suppliedPairingToken: suppliedPairingToken,
+      );
       final firstPairingAfterChallenge =
-          verifiedThisConnection &&
-          (expectedManager.isEmpty || respondingManager == expectedManager) &&
-          (expectedWorkspace.isEmpty ||
-              respondingWorkspace == expectedWorkspace);
-      if (authenticatedRole.value != 'employee' ||
-          respondingManager.isEmpty ||
-          respondingWorkspace.isEmpty ||
-          (message['approved'] == true &&
-              (suppliedPairingToken.isEmpty ||
-                  (!trustedReconnect && !firstPairingAfterChallenge)))) {
+          SyncPairingPolicy.isFirstPairingAfterChallenge(
+            verifiedThisConnection: verifiedThisConnection,
+            expectedManager: expectedManager,
+            expectedWorkspace: expectedWorkspace,
+            respondingManager: respondingManager,
+            respondingWorkspace: respondingWorkspace,
+          );
+      if (message['approved'] == true &&
+          !SyncPairingPolicy.acceptsApprovedAuthorization(
+            role: authenticatedRole.value,
+            respondingManager: respondingManager,
+            respondingWorkspace: respondingWorkspace,
+            suppliedPairingToken: suppliedPairingToken,
+            trustedReconnect: trustedReconnect,
+            firstPairingAfterChallenge: firstPairingAfterChallenge,
+          )) {
         msg('تم رفض رسالة اعتماد غير متوقعة أو لا تطابق الشركة المرتبطة.');
         return;
       }
