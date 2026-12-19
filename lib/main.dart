@@ -9332,68 +9332,71 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                     pw.Divider(thickness: .7),
-                    for (var i = 0; i < rows.length; i++) ...[
-                      pw.Container(
-                        padding: pw.EdgeInsets.symmetric(
-                          vertical: a4Pdf ? a4LineSpacing : 1,
-                        ),
-                        child: pw.Column(
-                          crossAxisAlignment: a4Pdf
-                              ? a4CrossAlignment
-                              : pw.CrossAxisAlignment.stretch,
+                    pw.Table(
+                      border: pw.TableBorder.all(
+                        color: PdfColors.grey700,
+                        width: .45,
+                      ),
+                      columnWidths: {
+                        0: const pw.FlexColumnWidth(0.65),
+                        1: const pw.FlexColumnWidth(2.2),
+                        2: const pw.FlexColumnWidth(0.8),
+                        3: const pw.FlexColumnWidth(0.8),
+                        4: const pw.FlexColumnWidth(1.25),
+                        5: const pw.FlexColumnWidth(1.25),
+                      },
+                      children: [
+                        pw.TableRow(
+                          decoration: const pw.BoxDecoration(
+                            color: PdfColor(.92, .92, .92),
+                          ),
                           children: [
-                            pw.Text(
-                              '${i + 1}. ${rows[i]['name'] ?? 'صنف'}',
-                              textAlign: a4Pdf
-                                  ? a4TextAlign
-                                  : pw.TextAlign.right,
+                            'مسلسل',
+                            'الصنف',
+                            'الكمية',
+                            'الوحدة',
+                            'سعر الوحدة',
+                            'القيمة',
+                          ].map((label) => pw.Padding(
+                            padding: const pw.EdgeInsets.all(2),
+                            child: pw.Text(
+                              label,
+                              textAlign: pw.TextAlign.center,
                               style: pw.TextStyle(
                                 font: font,
-                                fontSize: bodySize,
-                                fontWeight: a4Pdf
-                                    ? a4Weight
-                                    : pw.FontWeight.bold,
-                                color: a4Pdf ? a4TextColor : null,
+                                fontSize: tableSize,
+                                fontWeight: pw.FontWeight.bold,
                               ),
                             ),
-                            pw.Row(
-                              mainAxisAlignment:
-                                  pw.MainAxisAlignment.spaceBetween,
-                              children: [
-                                pw.Expanded(
-                                  child: pw.Text(
-                                    '${rows[i]['quantity'] ?? ''} ${rows[i]['unit'] ?? ''} × ${money(n(rows[i]['price']))}',
-                                    textAlign: a4Pdf
-                                        ? a4TextAlign
-                                        : pw.TextAlign.right,
-                                    style: pw.TextStyle(
-                                      font: font,
-                                      fontSize: smallSize,
-                                      fontWeight: a4Pdf
-                                          ? a4Weight
-                                          : pw.FontWeight.normal,
-                                      color: a4Pdf ? a4TextColor : null,
-                                    ),
-                                  ),
-                                ),
-                                pw.Text(
-                                  money(n(rows[i]['total'])),
-                                  style: pw.TextStyle(
-                                    font: font,
-                                    fontSize: bodySize,
-                                    fontWeight: a4Pdf
-                                        ? a4Weight
-                                        : pw.FontWeight.normal,
-                                    color: a4Pdf ? a4TextColor : null,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
+                          )).toList(),
                         ),
-                      ),
-                      pw.Divider(color: PdfColors.grey400, thickness: .35),
-                    ],
+                        ...rows.asMap().entries.map((entry) {
+                          final i = entry.key;
+                          final row = entry.value;
+                          final values = [
+                            '${i + 1}',
+                            (row['name'] ?? 'صنف').toString(),
+                            (row['quantity'] ?? '').toString(),
+                            (row['unit'] ?? '').toString(),
+                            money(n(row['price'])),
+                            money(n(row['total'])),
+                          ];
+                          return pw.TableRow(
+                            children: values.map((value) => pw.Padding(
+                              padding: const pw.EdgeInsets.all(2),
+                              child: pw.Text(
+                                value,
+                                textAlign: pw.TextAlign.center,
+                                style: pw.TextStyle(
+                                  font: font,
+                                  fontSize: tableSize,
+                                ),
+                              ),
+                            )).toList(),
+                          );
+                        }),
+                      ],
+                    ),
                     pw.SizedBox(height: a4Pdf ? a4LineSpacing : 3),
                     _receiptTotalLine(
                       font,
