@@ -9424,9 +9424,7 @@ class _HomePageState extends State<HomePage> {
     return doc.save();
   }
 
-  Future<void> printSalesInvoiceDirect(
-    Map<String, dynamic> invoice,
-  ) async {
+  Future<void> printSalesInvoiceDirect(Map<String, dynamic> invoice) async {
     final connection = settings['invoicePrinterType']?.toString() ?? 'network';
     final address = settings['invoicePrinterAddress']?.toString().trim() ?? '';
     final paperSetting = settings['invoicePaperSize']?.toString() ?? '';
@@ -9442,7 +9440,9 @@ class _HomePageState extends State<HomePage> {
 
     try {
       if (connection != 'usb' && address.isEmpty) {
-        throw Exception('عنوان الطابعة غير محفوظ. افتح إعدادات الطابعة وحدد الجهاز.');
+        throw Exception(
+          'عنوان الطابعة غير محفوظ. افتح إعدادات الطابعة وحدد الجهاز.',
+        );
       }
 
       // Render the existing Arabic PDF as an image to preserve shaping and RTL.
@@ -9495,7 +9495,8 @@ class _HomePageState extends State<HomePage> {
           );
           break;
         default:
-          final port = int.tryParse(
+          final port =
+              int.tryParse(
                 settings['invoicePrinterPort']?.toString() ?? '9100',
               ) ??
               9100;
@@ -9514,7 +9515,9 @@ class _HomePageState extends State<HomePage> {
       }
       final sent = await manager.send(type: printerType, bytes: printBytes);
       if (!sent) {
-        throw Exception('اتصل التطبيق بالطابعة لكن تعذر إرسال بيانات الفاتورة.');
+        throw Exception(
+          'اتصل التطبيق بالطابعة لكن تعذر إرسال بيانات الفاتورة.',
+        );
       }
       await manager.disconnect(type: printerType);
       msg('تم إرسال الفاتورة إلى الطابعة الحرارية');
