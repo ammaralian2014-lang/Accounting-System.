@@ -1438,6 +1438,17 @@ class _HomePageState extends State<HomePage> {
     'storeName': 'اسم النشاط التجاري',
     'storePhone': '',
     'storeAddress': '',
+    'storeCommercialRegister': '',
+    'storeTaxNumber': '',
+    'storeOtherDetails': '',
+    'invoiceFontSizes': {
+      'storeTitle': 15.0,
+      'header': 8.5,
+      'details': 8.5,
+      'table': 7.5,
+      'totals': 8.5,
+      'footer': 10.0,
+    },
     'reportPrintHeader': {
       'content': '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}',
       'fontSize': 9.0,
