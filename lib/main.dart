@@ -1691,9 +1691,14 @@ class _HomePageState extends State<HomePage> {
           'forceSnapshot':hello['snapshotComplete']!=true,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
         if(hello['snapshotComplete']==true)await _sendPendingSyncOperations(connectionId);
       }else{
-        await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':false,'reason':'invalidDeviceToken'});
-        msg('تم رفض الجهاز: الحساب أو رمز أمان الجهاز غير مطابق للاعتماد المحفوظ.');
-      }return;
+        // A trusted address without the matching saved token is not silently
+        // accepted. Remove stale trust and fall through to a fresh manager
+        // approval, which also repairs an interrupted first pairing.
+        trusted.remove(remoteId);
+        await prefs.setStringList(trustedKey, trusted);
+        await secureStorage.delete(key: tokenKey);
+      }
+      if(trusted.contains(remoteId)) return;
     }
     if(_approvalDialogsOpen.contains(remoteId)||!mounted)return;
     _approvalDialogsOpen.add(remoteId);
