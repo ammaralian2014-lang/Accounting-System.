@@ -1643,8 +1643,8 @@ class _HomePageState extends State<HomePage> {
       _syncMessageChains.remove(event.connectionId);
     } else if (event.type == 'message' && event.connectionId != null && event.payload != null) {
       final connectionId = event.connectionId!;
-      // Verification replies must bypass the per-connection queue because
-      // the hello handler is waiting for this reply before it can finish.
+      // Handle verification replies immediately; the hello handler awaits
+      // the response while processing its own message.
       if (event.payload!['type'] == 'verificationResponse') {
         await _processBluetoothSyncMessage(connectionId, event.payload!);
         return;
