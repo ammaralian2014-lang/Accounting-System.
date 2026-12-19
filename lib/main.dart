@@ -9163,10 +9163,13 @@ class _HomePageState extends State<HomePage> {
     a4Pdf = selectedPaper == 'a4' || selectedPaper == 'a5';
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
     final compact = !a4Pdf && paperWidthMm == 58;
-    final rollHeightMm = 85.0 +
+    final rollHeightMm =
+        85.0 +
         rows.fold<double>(0, (sum, row) {
           final nameLength = (row['name'] ?? '').toString().length;
-          return sum + 12.0 + (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
+          return sum +
+              12.0 +
+              (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
         });
     final a4FontSize =
         ((settings['invoiceA4FontSize'] as num?)?.toDouble() ?? 11.0)
@@ -9211,8 +9214,12 @@ class _HomePageState extends State<HomePage> {
     final storeTitleSize = a4Pdf
         ? (a4FontSize + 5.0)
         : invoiceFont('storeTitle', compact ? 12.0 : 15.0, 8.0, 20.0);
-    final tableSize = a4Pdf ? bodySize : invoiceFont('table', compact ? 6.0 : 7.5, 5.0, 12.0);
-    final totalsSize = a4Pdf ? bodySize : invoiceFont('totals', compact ? 6.8 : 8.5, 5.5, 13.0);
+    final tableSize = a4Pdf
+        ? bodySize
+        : invoiceFont('table', compact ? 6.0 : 7.5, 5.0, 12.0);
+    final totalsSize = a4Pdf
+        ? bodySize
+        : invoiceFont('totals', compact ? 6.8 : 8.5, 5.5, 13.0);
     final created =
         parseDate(invoice['createdAt']) ??
         parseDate(invoice['date']) ??
@@ -9278,7 +9285,10 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                     ),
-                    if ((settings['storeAddress'] ?? '').toString().trim().isNotEmpty)
+                    if ((settings['storeAddress'] ?? '')
+                        .toString()
+                        .trim()
+                        .isNotEmpty)
                       pw.Center(
                         child: pw.Text(
                           settings['storeAddress'].toString(),
@@ -9286,28 +9296,40 @@ class _HomePageState extends State<HomePage> {
                           style: pw.TextStyle(font: font, fontSize: smallSize),
                         ),
                       ),
-                    if ((settings['storePhone'] ?? '').toString().trim().isNotEmpty)
+                    if ((settings['storePhone'] ?? '')
+                        .toString()
+                        .trim()
+                        .isNotEmpty)
                       pw.Center(
                         child: pw.Text(
                           'الهاتف: ${settings['storePhone']}',
                           style: pw.TextStyle(font: font, fontSize: smallSize),
                         ),
                       ),
-                    if ((settings['storeCommercialRegister'] ?? '').toString().trim().isNotEmpty)
+                    if ((settings['storeCommercialRegister'] ?? '')
+                        .toString()
+                        .trim()
+                        .isNotEmpty)
                       pw.Center(
                         child: pw.Text(
                           'السجل التجاري: ${settings['storeCommercialRegister']}',
                           style: pw.TextStyle(font: font, fontSize: smallSize),
                         ),
                       ),
-                    if ((settings['storeTaxNumber'] ?? '').toString().trim().isNotEmpty)
+                    if ((settings['storeTaxNumber'] ?? '')
+                        .toString()
+                        .trim()
+                        .isNotEmpty)
                       pw.Center(
                         child: pw.Text(
                           'الرقم الضريبي: ${settings['storeTaxNumber']}',
                           style: pw.TextStyle(font: font, fontSize: smallSize),
                         ),
                       ),
-                    if ((settings['storeOtherDetails'] ?? '').toString().trim().isNotEmpty)
+                    if ((settings['storeOtherDetails'] ?? '')
+                        .toString()
+                        .trim()
+                        .isNotEmpty)
                       pw.Center(
                         child: pw.Text(
                           settings['storeOtherDetails'].toString(),
@@ -9375,25 +9397,30 @@ class _HomePageState extends State<HomePage> {
                           decoration: const pw.BoxDecoration(
                             color: PdfColor(.92, .92, .92),
                           ),
-                          children: [
-                            'مسلسل',
-                            'الصنف',
-                            'الكمية',
-                            'الوحدة',
-                            'سعر الوحدة',
-                            'القيمة',
-                          ].map((label) => pw.Padding(
-                            padding: const pw.EdgeInsets.all(2),
-                            child: pw.Text(
-                              label,
-                              textAlign: pw.TextAlign.center,
-                              style: pw.TextStyle(
-                                font: font,
-                                fontSize: tableSize,
-                                fontWeight: pw.FontWeight.bold,
-                              ),
-                            ),
-                          )).toList(),
+                          children:
+                              [
+                                    'مسلسل',
+                                    'الصنف',
+                                    'الكمية',
+                                    'الوحدة',
+                                    'سعر الوحدة',
+                                    'القيمة',
+                                  ]
+                                  .map(
+                                    (label) => pw.Padding(
+                                      padding: const pw.EdgeInsets.all(2),
+                                      child: pw.Text(
+                                        label,
+                                        textAlign: pw.TextAlign.center,
+                                        style: pw.TextStyle(
+                                          font: font,
+                                          fontSize: tableSize,
+                                          fontWeight: pw.FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
                         ),
                         ...rows.asMap().entries.map((entry) {
                           final i = entry.key;
@@ -9407,17 +9434,21 @@ class _HomePageState extends State<HomePage> {
                             money(n(row['total'])),
                           ];
                           return pw.TableRow(
-                            children: values.map((value) => pw.Padding(
-                              padding: const pw.EdgeInsets.all(2),
-                              child: pw.Text(
-                                value,
-                                textAlign: pw.TextAlign.center,
-                                style: pw.TextStyle(
-                                  font: font,
-                                  fontSize: tableSize,
-                                ),
-                              ),
-                            )).toList(),
+                            children: values
+                                .map(
+                                  (value) => pw.Padding(
+                                    padding: const pw.EdgeInsets.all(2),
+                                    child: pw.Text(
+                                      value,
+                                      textAlign: pw.TextAlign.center,
+                                      style: pw.TextStyle(
+                                        font: font,
+                                        fontSize: tableSize,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                                .toList(),
                           );
                         }),
                       ],
@@ -9618,13 +9649,15 @@ class _HomePageState extends State<HomePage> {
         case '58':
           return PdfPageFormat(
             58 * PdfPageFormat.mm,
-            (85.0 + (invoice['rows'] as List? ?? const []).length * 15.0) * PdfPageFormat.mm,
+            (85.0 + (invoice['rows'] as List? ?? const []).length * 15.0) *
+                PdfPageFormat.mm,
             marginAll: 4 * PdfPageFormat.mm,
           );
         default:
           return PdfPageFormat(
             80 * PdfPageFormat.mm,
-            (85.0 + (invoice['rows'] as List? ?? const []).length * 15.0) * PdfPageFormat.mm,
+            (85.0 + (invoice['rows'] as List? ?? const []).length * 15.0) *
+                PdfPageFormat.mm,
             marginAll: 6 * PdfPageFormat.mm,
           );
       }
@@ -15576,17 +15609,48 @@ class _HomePageState extends State<HomePage> {
     final value = await form(
       title: 'إعدادات خطوط الفاتورة',
       fields: [
-        FormInput('storeTitle', 'حجم خط اسم المتجر', numeric: true, initial: (current['storeTitle'] ?? 15).toString()),
-        FormInput('header', 'حجم خط بيانات المتجر', numeric: true, initial: (current['header'] ?? 8.5).toString()),
-        FormInput('details', 'حجم خط معلومات الفاتورة', numeric: true, initial: (current['details'] ?? 8.5).toString()),
-        FormInput('table', 'حجم خط جدول الأصناف', numeric: true, initial: (current['table'] ?? 7.5).toString()),
-        FormInput('totals', 'حجم خط الإجماليات', numeric: true, initial: (current['totals'] ?? 8.5).toString()),
-        FormInput('footer', 'حجم خط نهاية الفاتورة', numeric: true, initial: (current['footer'] ?? 10).toString()),
+        FormInput(
+          'storeTitle',
+          'حجم خط اسم المتجر',
+          numeric: true,
+          initial: (current['storeTitle'] ?? 15).toString(),
+        ),
+        FormInput(
+          'header',
+          'حجم خط بيانات المتجر',
+          numeric: true,
+          initial: (current['header'] ?? 8.5).toString(),
+        ),
+        FormInput(
+          'details',
+          'حجم خط معلومات الفاتورة',
+          numeric: true,
+          initial: (current['details'] ?? 8.5).toString(),
+        ),
+        FormInput(
+          'table',
+          'حجم خط جدول الأصناف',
+          numeric: true,
+          initial: (current['table'] ?? 7.5).toString(),
+        ),
+        FormInput(
+          'totals',
+          'حجم خط الإجماليات',
+          numeric: true,
+          initial: (current['totals'] ?? 8.5).toString(),
+        ),
+        FormInput(
+          'footer',
+          'حجم خط نهاية الفاتورة',
+          numeric: true,
+          initial: (current['footer'] ?? 10).toString(),
+        ),
       ],
     );
     if (value == null) return;
     double readSize(String key, double fallback) =>
-        double.tryParse(value[key] ?? '')?.clamp(5.0, 24.0).toDouble() ?? fallback;
+        double.tryParse(value[key] ?? '')?.clamp(5.0, 24.0).toDouble() ??
+        fallback;
     settings['invoiceFontSizes'] = {
       'storeTitle': readSize('storeTitle', 15),
       'header': readSize('header', 8.5),
@@ -15651,7 +15715,8 @@ class _HomePageState extends State<HomePage> {
         : value['storeName']!.trim();
     settings['storePhone'] = value['storePhone']!.trim();
     settings['storeAddress'] = value['storeAddress']!.trim();
-    settings['storeCommercialRegister'] = value['storeCommercialRegister']!.trim();
+    settings['storeCommercialRegister'] = value['storeCommercialRegister']!
+        .trim();
     settings['storeTaxNumber'] = value['storeTaxNumber']!.trim();
     settings['storeOtherDetails'] = value['storeOtherDetails']!.trim();
     await saveData();
@@ -16812,7 +16877,9 @@ class _HomePageState extends State<HomePage> {
               ),
               ListTile(
                 title: const Text('إعدادات خطوط الفاتورة'),
-                subtitle: const Text('التحكم بأحجام الخطوط في المعاينة والطباعة'),
+                subtitle: const Text(
+                  'التحكم بأحجام الخطوط في المعاينة والطباعة',
+                ),
                 trailing: const Icon(Icons.text_fields),
                 onTap: editInvoiceFontSettings,
               ),

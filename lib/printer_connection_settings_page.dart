@@ -203,7 +203,10 @@ class _PrinterConnectionSettingsPageState
               ),
               items: const [
                 DropdownMenuItem(value: 'android', child: Text('عبر أندرويد')),
-                DropdownMenuItem(value: 'thermal', child: Text('حرارية مباشرة')),
+                DropdownMenuItem(
+                  value: 'thermal',
+                  child: Text('حرارية مباشرة'),
+                ),
               ],
               onChanged: (value) {
                 if (value == null) return;
