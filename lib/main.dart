@@ -1312,9 +1312,13 @@ class BusinessAccountingApp extends StatelessWidget {
         return MaterialApp(
           debugShowCheckedModeBanner: false,
           title: 'النظام المحاسبي',
+          // احجز مساحة آمنة لكل صفحات التطبيق حتى لا تتداخل القوائم
+          // والأزرار مع شريط حالة Android أو أزرار التنقل السفلية.
           builder: (context, child) => Directionality(
             textDirection: TextDirection.rtl,
-            child: child ?? const SizedBox.shrink(),
+            child: SafeArea(
+              child: child ?? const SizedBox.shrink(),
+            ),
           ),
           theme: ThemeData(
             useMaterial3: true,
