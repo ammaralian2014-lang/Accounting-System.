@@ -1309,11 +1309,9 @@ class BusinessAccountingApp extends StatelessWidget {
         return MaterialApp(
           debugShowCheckedModeBanner: false,
           title: 'النظام المحاسبي',
-          builder: (context, child) => AuthGate(
-            child: Directionality(
-              textDirection: TextDirection.rtl,
-              child: child ?? const SizedBox.shrink(),
-            ),
+          builder: (context, child) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: child ?? const SizedBox.shrink(),
           ),
           theme: ThemeData(
             useMaterial3: true,
@@ -1371,7 +1369,7 @@ class BusinessAccountingApp extends StatelessWidget {
               centerTitle: true,
             ),
           ),
-          home: const HomePage(),
+          home: const AuthGate(child: HomePage()),
         );
       },
     );
