@@ -4549,9 +4549,9 @@ class _HomePageState extends State<HomePage> {
     bool scannerActive = false;
     int scannedBarcodeCount = 0;
     bool scanSuccessFlash = false;
-    // لا تقبل الباركود نفسه مجدداً إلا بعد توقف ظهوره لفترة قصيرة.
+    // لا تقبل الرمز نفسه مرة أخرى إلا بعد اختفائه فعلياً عن إطار الكاميرا.
     String? latchedInvoiceBarcode;
-    Timer? invoiceBarcodeRearmTimer;
+    int emptyInvoiceBarcodeFrames = 0;
     final invoiceScannerController = MobileScannerController(
       // نعتمد الحماية الزمنية أدناه بدلاً من noDuplicates حتى يمكن
       // إعادة مسح الصنف نفسه بعد إبعاده عن الكاميرا ثم إظهاره مجدداً.
@@ -5152,35 +5152,33 @@ class _HomePageState extends State<HomePage> {
                     child: MobileScanner(
                       controller: invoiceScannerController,
                       onDetect: (capture) {
-                        if (capture.barcodes.isEmpty) return;
-                        final code = capture.barcodes.first.rawValue?.trim();
-                        if (code == null || code.isEmpty) return;
-
-                        // استمرار ظهور الرمز نفسه لا يُعد مسحة جديدة.
-                        if (latchedInvoiceBarcode == code) {
-                          invoiceBarcodeRearmTimer?.cancel();
-                          invoiceBarcodeRearmTimer = Timer(
-                            const Duration(milliseconds: 1200),
-                            () {
-                              if (latchedInvoiceBarcode == code) {
-                                latchedInvoiceBarcode = null;
-                              }
-                            },
-                          );
+                        if (capture.barcodes.isEmpty) {
+                          // بعض الإطارات لا تحتوي على أي باركود؛ نطلب عدة
+                          // إطارات فارغة متتالية قبل تحرير قفل الرمز السابق.
+                          emptyInvoiceBarcodeFrames++;
+                          if (emptyInvoiceBarcodeFrames >= 3) {
+                            latchedInvoiceBarcode = null;
+                          }
                           return;
                         }
 
-                        // رمز مختلف يعني أن الرمز السابق لم يعد أمام الكاميرا.
+                        final code = capture.barcodes
+                            .firstWhere(
+                              (barcode) =>
+                                  barcode.rawValue?.trim().isNotEmpty == true,
+                              orElse: () => capture.barcodes.first,
+                            )
+                            .rawValue
+                            ?.trim();
+                        if (code == null || code.isEmpty) return;
+
+                        emptyInvoiceBarcodeFrames = 0;
+
+                        // لا تعِد إضافة الرمز ما دام مستمراً في مجال الكاميرا.
+                        if (latchedInvoiceBarcode == code) return;
+
+                        // رمز جديد أو إعادة ظهور الرمز بعد اختفائه فعلياً.
                         latchedInvoiceBarcode = code;
-                        invoiceBarcodeRearmTimer?.cancel();
-                        invoiceBarcodeRearmTimer = Timer(
-                          const Duration(milliseconds: 1200),
-                          () {
-                            if (latchedInvoiceBarcode == code) {
-                              latchedInvoiceBarcode = null;
-                            }
-                          },
-                        );
                         handleInvoiceBarcode(code);
                       },
                     ),
