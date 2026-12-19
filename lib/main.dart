@@ -1819,8 +1819,8 @@ class _HomePageState extends State<HomePage> {
     }
     final latest=prefs.getStringList(trustedKey)??<String>[];if(!latest.contains(remoteId))latest.add(remoteId);
     await prefs.setStringList(trustedKey,latest);
-    final random=math.Random.secure();
-    final token=base64Url.encode(List<int>.generate(32,(_)=>random.nextInt(256))).replaceAll('=','');
+    final tokenRandom = math.Random.secure();
+    final token=base64Url.encode(List<int>.generate(32,(_)=>tokenRandom.nextInt(256))).replaceAll('=','');
     await secureStorage.write(key:tokenKey,value:token);
     _authorizedSyncConnections[connectionId]=remoteId;
     await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':true,'pairingToken':token,'forceSnapshot':true,
@@ -9945,7 +9945,7 @@ class _HomePageState extends State<HomePage> {
                       selected: tab == pageIndex,
                       leading: Icon(pageIcons[pageIndex]),
                       title: Text(pageNames[pageIndex]),
-                      onTap: () => openPage(pageIndex),
+                      onTap: () => changeTab(pageIndex),
                     );
                   },
                 ),
