@@ -9195,6 +9195,15 @@ class _HomePageState extends State<HomePage> {
         ? (a4FontSize - 1.0).clamp(9.0, 12.0).toDouble()
         : (compact ? 6.2 : 7.5);
     final storeTitleSize = a4Pdf ? (a4FontSize + 5.0) : (compact ? 12.0 : 15.0);
+    final invoiceFonts = settings['invoiceFontSizes'] is Map
+        ? Map<String, dynamic>.from(settings['invoiceFontSizes'] as Map)
+        : <String, dynamic>{};
+    double invoiceFont(String key, double fallback, double min, double max) =>
+        ((invoiceFonts[key] as num?)?.toDouble() ?? fallback)
+            .clamp(min, max)
+            .toDouble();
+    final tableSize = a4Pdf ? bodySize : invoiceFont('table', compact ? 6.0 : 7.5, 5.0, 12.0);
+    final totalsSize = a4Pdf ? bodySize : invoiceFont('totals', compact ? 6.8 : 8.5, 5.5, 13.0);
     final created =
         parseDate(invoice['createdAt']) ??
         parseDate(invoice['date']) ??
