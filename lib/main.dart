@@ -6113,9 +6113,9 @@ class _HomePageState extends State<HomePage> {
                                   }
                                   final availableForEdit =
                                       cashBalance + previousPaid;
-                                  if (paidNow > availableForEdit + 0.000001) {
+                                  if (enteredPaidNow > availableForEdit + 0.000001) {
                                     msg(
-                                      'رصيد الصندوق غير كافٍ. المتاح بعد احتساب دفعة الفاتورة السابقة: ${money(availableForEdit)}، والمطلوب: ${money(paidNow)}',
+                                      'رصيد الصندوق غير كافٍ. المتاح بعد احتساب دفعة الفاتورة السابقة: ${money(availableForEdit)}، والمطلوب: ${money(enteredPaidNow)}',
                                     );
                                     refresh(() => pageIndex = 0);
                                     return;
@@ -6437,7 +6437,8 @@ class _HomePageState extends State<HomePage> {
         : header['party']!.trim();
     final previousBalance = party == 'زبون نقدي'
         ? 0.0
-        : partyBalance(party, 'in');
+        : n(header['previousBalance'] ??
+            (header['payment'] == 'آجل' ? partyBalance(party, 'in') : 0.0));
 
     final invoiceRows = lines
         .map(
