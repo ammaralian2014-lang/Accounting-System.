@@ -193,6 +193,9 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   final _managerPass = TextEditingController();
   final _managerPass2 = TextEditingController();
   final _licenseInput = TextEditingController();
+  bool _showManagerPass = false;
+  bool _showManagerPass2 = false;
+  bool _showLoginPass = false;
   String _deviceId = '';
   bool _activating = false;
   String _licenseMessage = '';
@@ -385,11 +388,11 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
               smartDashesType: SmartDashesType.disabled,
               smartQuotesType: SmartQuotesType.disabled,
             ),
-            const SizedBox(height: 12), TextField(controller: _managerPass, obscureText: true, decoration: _dec('كلمة مرور المدير')),
-            const SizedBox(height: 12), TextField(controller: _managerPass2, obscureText: true, decoration: _dec('تأكيد كلمة المرور')),
+            const SizedBox(height: 12), TextField(controller: _managerPass, obscureText: !_showManagerPass, decoration: _dec('كلمة مرور المدير').copyWith(suffixIcon: IconButton(tooltip: _showManagerPass ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور', onPressed: () => setState(() => _showManagerPass = !_showManagerPass), icon: Icon(_showManagerPass ? Icons.visibility_off : Icons.visibility)))),
+            const SizedBox(height: 12), TextField(controller: _managerPass2, obscureText: !_showManagerPass2, decoration: _dec('تأكيد كلمة المرور').copyWith(suffixIcon: IconButton(tooltip: _showManagerPass2 ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور', onPressed: () => setState(() => _showManagerPass2 = !_showManagerPass2), icon: Icon(_showManagerPass2 ? Icons.visibility_off : Icons.visibility)))),
           ] else ...[
             TextField(controller: _user, decoration: _dec('اسم المستخدم'), textInputAction: TextInputAction.next),
-            const SizedBox(height: 12), TextField(controller: _pass, obscureText: true, decoration: _dec('كلمة المرور'), onSubmitted: (_) => _login()),
+            const SizedBox(height: 12), TextField(controller: _pass, obscureText: !_showLoginPass, decoration: _dec('كلمة المرور').copyWith(suffixIcon: IconButton(tooltip: _showLoginPass ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور', onPressed: () => setState(() => _showLoginPass = !_showLoginPass), icon: Icon(_showLoginPass ? Icons.visibility_off : Icons.visibility))), onSubmitted: (_) => _login()),
           ],
           const Divider(height: 28),
           Row(children: [
