@@ -1370,11 +1370,11 @@ class _HomePageState extends State<HomePage> {
     }
 
     // Recover an interrupted first-pair snapshot before normal startup mutations.
-    final pendingSnapshotRollback = prefs.getString(_accountScopedStorageKey(_syncPreferenceKey('snapshot_rollback')));
+    final pendingSnapshotRollback = prefs.getString(_syncPreferenceKey('snapshot_rollback'));
     if (pendingSnapshotRollback != null) {
-      if (prefs.getBool(_accountScopedStorageKey(_syncPreferenceKey('initial_snapshot_complete'))) == true) {
+      if (prefs.getBool(_syncPreferenceKey('initial_snapshot_complete')) == true) {
         // The snapshot was committed; only cleanup was interrupted.
-        await prefs.remove(_accountScopedStorageKey(_syncPreferenceKey('snapshot_rollback')));
+        await prefs.remove(_syncPreferenceKey('snapshot_rollback'));
       } else {
         var recovered = false;
         try {
@@ -1389,7 +1389,7 @@ class _HomePageState extends State<HomePage> {
         } catch (_) {
           // Keep the rollback marker if recovery itself fails; never mark bootstrap complete.
         }
-        if (recovered) await prefs.remove(_accountScopedStorageKey(_syncPreferenceKey('snapshot_rollback')));
+        if (recovered) await prefs.remove(_syncPreferenceKey('snapshot_rollback'));
       }
     }
 
@@ -1600,7 +1600,11 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final linkedManager = hello['managerUsername']?.toString().trim().toLowerCase() ?? '';
-    if (linkedManager.isEmpty || linkedManager != authenticatedUsername.value.trim().toLowerCase()) {
+    final managerAccount = await _currentLoginAccount();
+    final managerWorkspace = managerAccount['workspaceId']?.toString().trim() ?? '';
+    final employeeWorkspace = hello['workspaceId']?.toString().trim() ?? '';
+    if (linkedManager.isEmpty || linkedManager != authenticatedUsername.value.trim().toLowerCase() ||
+        managerWorkspace.isEmpty || employeeWorkspace != managerWorkspace) {
       await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'managerAccountMismatch'});
       msg('تم رفض الربط: حساب الموظف غير مرتبط بحساب المدير الحالي.');
       return;
@@ -1660,6 +1664,7 @@ class _HomePageState extends State<HomePage> {
     await _bluetoothSync.send(connectionId, {
       'type': 'snapshotStart', 'protocol': 1, 'sections': sections,
       'sha256': digest, 'coveredOperationIds': coveredOperationIds,
+      'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString(),
     });
     for (final section in sections) {
       final rows = snapshot[section] as List<Map<String, dynamic>>;
@@ -1754,7 +1759,9 @@ class _HomePageState extends State<HomePage> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_accountScopedStorageKey('syncOutbox'), jsonEncode(queue));
       await _bluetoothSync.send(connectionId, {
-        'type': 'operations', 'protocol': 1, 'operations': pending,
+        'type': 'operations', 'protocol': 1,
+        'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString(),
+        'operations': pending,
       });
     } catch (error) {
       msg('تعذّر إرسال دفعة المزامنة؛ ستتم إعادة المحاولة تلقائياً: $error');
@@ -1833,7 +1840,14 @@ class _HomePageState extends State<HomePage> {
     if (type == 'snapshotStart') {
       if (!_authorizedSyncConnections.containsKey(connectionId)) return;
       final sections = (message['sections'] as List? ?? const []).map((e) => e.toString()).toSet();
-      if (sections.length != _syncableSections.length || !sections.containsAll(_syncableSections)) return;
+      final localAccount = await _currentLoginAccount();
+      final expectedWorkspace = localAccount['workspaceId']?.toString().trim() ?? '';
+      final incomingWorkspace = message['workspaceId']?.toString().trim() ?? '';
+      if (expectedWorkspace.isEmpty || incomingWorkspace != expectedWorkspace ||
+          sections.length != _syncableSections.length || !sections.containsAll(_syncableSections)) {
+        await _bluetoothSync.send(connectionId, {'type': 'snapshotRejected', 'protocol': 1, 'reason': 'workspaceMismatch'});
+        return;
+      }
       _incomingSnapshots[connectionId] = {for (final section in sections) section: <Map<String, dynamic>>[]};
       _incomingSnapshotDigests[connectionId] = message['sha256']?.toString() ?? '';
       _incomingSnapshotCoveredOperations[connectionId] =
@@ -1987,7 +2001,13 @@ class _HomePageState extends State<HomePage> {
     if (!_authorizedSyncConnections.containsKey(connectionId)) return;
 
     final incoming = message['operations'];
-    if (incoming is! List) return;
+    final localAccount = await _currentLoginAccount();
+    final expectedWorkspace = localAccount['workspaceId']?.toString().trim() ?? '';
+    final incomingWorkspace = message['workspaceId']?.toString().trim() ?? '';
+    if (expectedWorkspace.isEmpty || incomingWorkspace != expectedWorkspace || incoming is! List) {
+      msg('تم رفض عمليات المزامنة لأن مساحة العمل غير متطابقة.');
+      return;
+    }
     final processed = data['syncProcessed'] ?? <Map<String, dynamic>>[];
     final processedIds = processed.map((e) => e['operationId']?.toString()).whereType<String>().toSet();
     final acknowledgements = <String>[];
