@@ -98,6 +98,7 @@ const Duration _sessionIdleLimit = Duration(minutes: 5);
 const String _accountsStorageKey = 'business_account_users_v1';
 const String _savedLoginUsernameKey = 'business_saved_login_username_v1';
 const String _rememberLoginKey = 'business_remember_login_v1';
+const String _savedLoginPasswordKey = 'business_saved_login_password_v1';
 const String _licensePublicKeyB64 = String.fromEnvironment('LICENSE_PUBLIC_KEY_B64');
 const String _licenseStorageKey = 'business_account_permanent_license_v1';
 const String _licenseAppId = 'business_accounting_system';
@@ -243,34 +244,18 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     final accounts = prefs.getStringList(_accountsStorageKey) ?? [];
     final savedUsername = prefs.getString(_savedLoginUsernameKey) ?? '';
     final rememberLogin = prefs.getBool(_rememberLoginKey) ?? false;
-    Map<String, dynamic>? rememberedAccount;
-    if (rememberLogin && savedUsername.isNotEmpty) {
-      for (final raw in accounts) {
-        try {
-          final candidate = Map<String, dynamic>.from(jsonDecode(raw) as Map);
-          if (candidate['username'] == savedUsername && candidate['active'] != false) {
-            rememberedAccount = candidate;
-            break;
-          }
-        } catch (_) {}
-      }
-    }
+    final savedPassword = rememberLogin
+        ? await _licenseSecureStorage.read(key: _savedLoginPasswordKey)
+        : null;
     if (!mounted) return;
     setState(() {
       _configured = accounts.isNotEmpty;
       _user.text = savedUsername;
-      _rememberLogin = rememberLogin && rememberedAccount != null;
-      _unlocked = rememberedAccount != null;
+      _pass.text = savedPassword ?? '';
+      _rememberLogin = rememberLogin;
+      _unlocked = false;
       _loading = false;
     });
-    if (rememberedAccount != null) {
-      authenticatedRole.value = rememberedAccount['role']?.toString() ?? 'employee';
-      authenticatedUsername.value = savedUsername;
-      final rawPermissions = rememberedAccount['permissions'];
-      employeeAllowedPages.value = rawPermissions is List
-          ? rawPermissions.map((e) => int.tryParse(e.toString())).whereType<int>().toSet()
-          : (authenticatedRole.value == 'manager' ? _pagePermissionLabels.keys.toSet() : {..._defaultEmployeePages});
-    }
   }
 
   Future<List<Map<String, dynamic>>> _accounts() async {
@@ -351,10 +336,16 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       return;
     }
     if (!mounted) return;
+    final password = _pass.text;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_savedLoginUsernameKey, username);
     await prefs.setBool(_rememberLoginKey, _rememberLogin);
-    setState(() { _unlocked = true; _error = ''; _pass.clear(); });
+    if (_rememberLogin) {
+      await _licenseSecureStorage.write(key: _savedLoginPasswordKey, value: password);
+    } else {
+      await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+    }
+    setState(() { _unlocked = true; _error = ''; if (!_rememberLogin) _pass.clear(); });
     authenticatedRole.value = account['role']?.toString() ?? 'employee';
     authenticatedUsername.value = username;
     final rawPermissions = account['permissions'];
@@ -367,14 +358,13 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   void _touch() {
     if (!_unlocked) return;
     _idleTimer?.cancel();
-    if (_rememberLogin) return;
     _idleTimer = Timer(_sessionIdleLimit, _lock);
   }
 
   void _lock() {
     _idleTimer?.cancel();
-    if (_rememberLogin || !mounted || !_unlocked) return;
-    setState(() { _unlocked = false; _pass.clear(); _error = ''; });
+    if (!mounted || !_unlocked) return;
+    setState(() { _unlocked = false; if (!_rememberLogin) _pass.clear(); _error = ''; });
     authenticatedUsername.value = '';
   }
 
@@ -387,7 +377,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.resumed) {
       final at = _backgroundAt;
       _backgroundAt = null;
-      if (!_rememberLogin && at != null && DateTime.now().difference(at) >= _sessionIdleLimit) _lock();
+      if (at != null && DateTime.now().difference(at) >= _sessionIdleLimit) _lock();
       else _touch();
     }
   }
@@ -468,16 +458,20 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
               final enabled = value == true;
               final prefs = await SharedPreferences.getInstance();
               await prefs.setBool(_rememberLoginKey, enabled);
-              if (!mounted) return;
-              setState(() => _rememberLogin = enabled);
-              if (enabled) {
-                setState(() => _error = 'تنبيه: سيبقى التطبيق مفتوحاً دون قفل تلقائي بعد 5 دقائق.');
-              } else {
-                setState(() => _error = 'سيُطلب تسجيل الدخول مجدداً بعد 5 دقائق من عدم الاستخدام.');
+              if (!enabled) {
+                await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
               }
+              if (!mounted) return;
+              setState(() {
+                _rememberLogin = enabled;
+                if (!enabled) _pass.clear();
+                _error = enabled
+                    ? 'سيتم حفظ كلمة المرور بشكل آمن بعد تسجيل الدخول التالي.'
+                    : 'تم إيقاف تذكر كلمة المرور.';
+              });
             },
             title: const Text('تذكر بيانات تسجيل الدخول'),
-            subtitle: const Text('عند التفعيل لن يُقفل التطبيق تلقائياً بعد 5 دقائق، وسيبقى الحساب مسجلاً حتى إغلاق التطبيق.'),
+            subtitle: const Text('يحفظ كلمة المرور بشكل مشفّر ويملؤها تلقائياً عند تسجيل الدخول، مع استمرار القفل بعد 5 دقائق وطلب الضغط على دخول.'),
             controlAffinity: ListTileControlAffinity.leading,
           ),
           if (_error.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error, style: const TextStyle(color: Colors.red))),
