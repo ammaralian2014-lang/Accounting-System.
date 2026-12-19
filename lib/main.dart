@@ -9097,9 +9097,13 @@ class _HomePageState extends State<HomePage> {
     final font = pw.Font.ttf(fontData);
     final doc = pw.Document();
     // PDF A4 has its own readable layout; thermal-roll dimensions remain unchanged.
-    final selectedPaper = paperSize ??
-        (a4Pdf ? 'a4' : (settings['invoicePaperSize']?.toString() ??
-            settings['invoicePaperWidth']?.toString() ?? '80'));
+    final selectedPaper =
+        paperSize ??
+        (a4Pdf
+            ? 'a4'
+            : (settings['invoicePaperSize']?.toString() ??
+                  settings['invoicePaperWidth']?.toString() ??
+                  '80'));
     final paperWidthMm = selectedPaper == '58' ? 58.0 : 80.0;
     a4Pdf = selectedPaper == 'a4' || selectedPaper == 'a5';
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
@@ -9392,7 +9396,8 @@ class _HomePageState extends State<HomePage> {
     var selectedPaper = a4Pdf
         ? 'a4'
         : (settings['invoicePaperSize']?.toString() ??
-            settings['invoicePaperWidth']?.toString() ?? '80');
+              settings['invoicePaperWidth']?.toString() ??
+              '80');
     if (!['a4', 'a5', '58', '80'].contains(selectedPaper)) {
       selectedPaper = '80';
     }
@@ -9427,10 +9432,8 @@ class _HomePageState extends State<HomePage> {
                 Expanded(
                   child: PdfPreview(
                     key: ValueKey(selectedPaper),
-                    build: (_) => buildSalesInvoicePdf(
-                      invoice,
-                      paperSize: selectedPaper,
-                    ),
+                    build: (_) =>
+                        buildSalesInvoicePdf(invoice, paperSize: selectedPaper),
                     allowPrinting: false,
                     allowSharing: false,
                     canChangeOrientation: false,
@@ -9491,7 +9494,9 @@ class _HomePageState extends State<HomePage> {
                             } catch (error) {
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('تعذر حفظ PDF: $error')),
+                                  SnackBar(
+                                    content: Text('تعذر حفظ PDF: $error'),
+                                  ),
                                 );
                               }
                             }
