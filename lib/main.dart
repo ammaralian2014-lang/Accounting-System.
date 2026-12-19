@@ -4549,6 +4549,9 @@ class _HomePageState extends State<HomePage> {
     bool scannerActive = false;
     int scannedBarcodeCount = 0;
     bool scanSuccessFlash = false;
+    // لا تقبل الباركود نفسه مجدداً إلا بعد توقف ظهوره لفترة قصيرة.
+    String? latchedInvoiceBarcode;
+    Timer? invoiceBarcodeRearmTimer;
     final invoiceScannerController = MobileScannerController(
       detectionSpeed: DetectionSpeed.noDuplicates,
     );
@@ -5150,6 +5153,32 @@ class _HomePageState extends State<HomePage> {
                         if (capture.barcodes.isEmpty) return;
                         final code = capture.barcodes.first.rawValue?.trim();
                         if (code == null || code.isEmpty) return;
+
+                        // استمرار ظهور الرمز نفسه لا يُعد مسحة جديدة.
+                        if (latchedInvoiceBarcode == code) {
+                          invoiceBarcodeRearmTimer?.cancel();
+                          invoiceBarcodeRearmTimer = Timer(
+                            const Duration(milliseconds: 1200),
+                            () {
+                              if (latchedInvoiceBarcode == code) {
+                                latchedInvoiceBarcode = null;
+                              }
+                            },
+                          );
+                          return;
+                        }
+
+                        // رمز مختلف يعني أن الرمز السابق لم يعد أمام الكاميرا.
+                        latchedInvoiceBarcode = code;
+                        invoiceBarcodeRearmTimer?.cancel();
+                        invoiceBarcodeRearmTimer = Timer(
+                          const Duration(milliseconds: 1200),
+                          () {
+                            if (latchedInvoiceBarcode == code) {
+                              latchedInvoiceBarcode = null;
+                            }
+                          },
+                        );
                         handleInvoiceBarcode(code);
                       },
                     ),
