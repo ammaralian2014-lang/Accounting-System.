@@ -937,6 +937,8 @@ class _HomePageState extends State<HomePage> {
   final Map<String, String> _authorizedSyncConnections = {};
   final Map<String, String> _pendingPairingCodes = {};
   final Map<String, Completer<bool>> _pairingResponses = {};
+  // Employee-side proof that this connection completed a user-entered challenge.
+  final Set<String> _employeeVerificationPending = {};
   final Map<String, Map<String, List<Map<String, dynamic>>>> _incomingSnapshots = {};
   final Map<String, String> _incomingSnapshotDigests = {};
   final Map<String, List<String>> _incomingSnapshotCoveredOperations = {};
@@ -1643,6 +1645,7 @@ class _HomePageState extends State<HomePage> {
       _incomingSnapshotDigests.remove(event.connectionId);
       _incomingSnapshotCoveredOperations.remove(event.connectionId);
       _syncMessageChains.remove(event.connectionId);
+      _employeeVerificationPending.remove(event.connectionId);
     } else if (event.type == 'message' && event.connectionId != null && event.payload != null) {
       final connectionId = event.connectionId!;
       // The manager awaits this response inside the hello handler. Bypass the
@@ -1981,7 +1984,13 @@ class _HomePageState extends State<HomePage> {
         ),
       );
       if (entered != null) {
-        await _bluetoothSync.send(connectionId, {'type':'verificationResponse','protocol':1,'code':entered});
+        _employeeVerificationPending.add(connectionId);
+        try {
+          await _bluetoothSync.send(connectionId, {'type':'verificationResponse','protocol':1,'code':entered});
+        } catch (_) {
+          _employeeVerificationPending.remove(connectionId);
+          rethrow;
+        }
       }
       controller.dispose();
       return;
@@ -1995,19 +2004,36 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     if (type == 'authorization') {
-      if (message['approved'] == true && (message['pairingToken']?.toString().isNotEmpty ?? false)) {
-        final account = await _currentLoginAccount();
-        final expectedManager = account['managerUsername']?.toString().trim().toLowerCase() ?? '';
-        final respondingManager = message['managerUsername']?.toString().trim().toLowerCase() ?? '';
-        final respondingWorkspace = message['workspaceId']?.toString().trim() ?? '';
-        if (respondingManager.isEmpty || respondingWorkspace.isEmpty ||
-            (expectedManager.isNotEmpty && respondingManager != expectedManager)) {
-          await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'managerAccountMismatch'});
-          msg('تم رفض الاتصال: جهاز المدير غير صالح أو لا يطابق الشركة المرتبطة.');
-          return;
-        }
-        const secureStorage = FlutterSecureStorage();
-        await secureStorage.write(key: _syncPairingTokenKey(), value: message['pairingToken'].toString());
+      final account = await _currentLoginAccount();
+      final expectedManager = account['managerUsername']?.toString().trim().toLowerCase() ?? '';
+      final expectedWorkspace = account['workspaceId']?.toString().trim() ?? '';
+      final respondingManager = message['managerUsername']?.toString().trim().toLowerCase() ?? '';
+      final respondingWorkspace = message['workspaceId']?.toString().trim() ?? '';
+      const secureStorage = FlutterSecureStorage();
+      final suppliedPairingToken = message['pairingToken']?.toString() ?? '';
+      final savedPairingToken = await secureStorage.read(key: _syncPairingTokenKey());
+      final verifiedThisConnection = _employeeVerificationPending.remove(connectionId);
+      final trustedReconnect = expectedManager.isNotEmpty &&
+          expectedWorkspace.isNotEmpty &&
+          respondingManager == expectedManager &&
+          respondingWorkspace == expectedWorkspace &&
+          savedPairingToken != null &&
+          savedPairingToken.isNotEmpty &&
+          suppliedPairingToken == savedPairingToken;
+      final firstPairingAfterChallenge = verifiedThisConnection &&
+          (expectedManager.isEmpty || respondingManager == expectedManager) &&
+          (expectedWorkspace.isEmpty || respondingWorkspace == expectedWorkspace);
+      if (authenticatedRole.value != 'employee' ||
+          respondingManager.isEmpty ||
+          respondingWorkspace.isEmpty ||
+          (message['approved'] == true &&
+              (suppliedPairingToken.isEmpty ||
+                  (!trustedReconnect && !firstPairingAfterChallenge)))) {
+        msg('تم رفض رسالة اعتماد غير متوقعة أو لا تطابق الشركة المرتبطة.');
+        return;
+      }
+      if (message['approved'] == true) {
+        await secureStorage.write(key: _syncPairingTokenKey(), value: suppliedPairingToken);
         _authorizedSyncConnections[connectionId] = 'manager';
         final prefs = await SharedPreferences.getInstance();
         if (message['businessSettings'] is Map) {
@@ -2053,9 +2079,10 @@ class _HomePageState extends State<HomePage> {
           msg('نقل البيانات الأولي متوقف لحماية بيانات هذا الجهاز.');
         }
       } else {
-        const secureStorage = FlutterSecureStorage();
-        await secureStorage.delete(key: _syncPairingTokenKey());
-        msg('لم يوافق المدير على ربط هذا الجهاز، أو أن رمز الربط لم يعد صالحاً.');
+        if (verifiedThisConnection) {
+          await secureStorage.delete(key: _syncPairingTokenKey());
+          msg('لم يوافق المدير على ربط هذا الجهاز، أو أن رمز الربط لم يعد صالحاً.');
+        }
       }
       return;
     }
