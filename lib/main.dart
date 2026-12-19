@@ -9250,9 +9250,86 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void openPage(int index) {
-    changeTab(index);
+  Future<void> _showLicenseActivation() async {
     Navigator.pop(context);
+    final tokenController = TextEditingController();
+    String deviceId = '';
+    String message = '';
+    bool activating = false;
+    try {
+      deviceId = (await const AndroidId().getId())?.trim() ?? '';
+    } catch (_) {}
+    if (!mounted) {
+      tokenController.dispose();
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, refreshDialog) => AlertDialog(
+          title: const Text('تنشيط التطبيق'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('معرّف الجهاز'),
+                const SizedBox(height: 6),
+                SelectableText(deviceId.isEmpty ? 'تعذر قراءة معرّف الجهاز' : deviceId, textDirection: TextDirection.ltr),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: deviceId.isEmpty ? null : () => Clipboard.setData(ClipboardData(text: deviceId)),
+                    icon: const Icon(Icons.copy),
+                    label: const Text('نسخ المعرّف'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: tokenController,
+                  minLines: 2,
+                  maxLines: 4,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'رمز التنشيط الدائم', border: OutlineInputBorder()),
+                ),
+                if (message.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(message, style: TextStyle(color: permanentLicenseActive.value ? Colors.green : Colors.orange)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: activating ? null : () => Navigator.pop(dialogContext), child: const Text('إغلاق')),
+            FilledButton.icon(
+              onPressed: activating ? null : () async {
+                if (deviceId.isEmpty || tokenController.text.trim().isEmpty) {
+                  refreshDialog(() => message = deviceId.isEmpty ? 'تعذر قراءة معرّف الجهاز.' : 'أدخل رمز التنشيط أولاً.');
+                  return;
+                }
+                refreshDialog(() { activating = true; message = ''; });
+                final token = tokenController.text.trim();
+                final valid = await _verifyPermanentLicense(token, deviceId);
+                if (valid) {
+                  await _licenseSecureStorage.write(key: _licenseStorageKey, value: token);
+                  permanentLicenseActive.value = true;
+                }
+                refreshDialog(() {
+                  activating = false;
+                  message = valid
+                      ? 'تم تنشيط التطبيق بنجاح على هذا الجهاز.'
+                      : (_licensePublicKeyB64.isEmpty ? 'لم يُضبط المفتاح العام في إعدادات البناء.' : 'رمز التنشيط غير صحيح أو لا يخص هذا الجهاز.');
+                });
+              },
+              icon: activating ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.verified_user),
+              label: const Text('تنشيط'),
+            ),
+          ],
+        ),
+      ),
+    );
+    tokenController.dispose();
   }
 
   @override
@@ -9352,6 +9429,16 @@ class _HomePageState extends State<HomePage> {
                     );
                   },
                 ),
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: permanentLicenseActive,
+                builder: (context, isActive, child) => isActive
+                    ? const SizedBox.shrink()
+                    : ListTile(
+                        leading: const Icon(Icons.verified_user_outlined),
+                        title: const Text('تنشيط التطبيق'),
+                        onTap: _showLicenseActivation,
+                      ),
               ),
             ],
           ),
