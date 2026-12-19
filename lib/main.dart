@@ -9187,9 +9187,6 @@ class _HomePageState extends State<HomePage> {
     final a4LineSpacing = ((a4Style['lineSpacing'] as num?)?.toDouble() ?? 1.0)
         .clamp(0.0, 6.0)
         .toDouble();
-      '#',
-      '',
-    );
     final margin = a4Pdf ? 24.0 : (compact ? 4.0 : 6.0);
     final invoiceFonts = settings['invoiceFontSizes'] is Map
         ? Map<String, dynamic>.from(settings['invoiceFontSizes'] as Map)
