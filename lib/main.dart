@@ -1367,6 +1367,8 @@ class _HomePageState extends State<HomePage> {
   final Map<String, Future<void>> _syncMessageChains = {};
   Timer? _syncRetryTimer;
   final Map<String, String> _authorizedSyncConnections = {};
+  // Tracks the claimed device ID from hello even before authorization completes.
+  final Map<String, String> _syncConnectionDeviceIds = {};
   final Map<String, String> _pendingPairingCodes = {};
   final Map<String, Completer<bool>> _pairingResponses = {};
   // Employee-side proof that this connection completed a user-entered challenge.
@@ -2305,7 +2307,15 @@ class _HomePageState extends State<HomePage> {
         msg('تعذر بدء المزامنة: $error');
       }
     } else if (event.type == 'disconnected' && event.connectionId != null) {
-      _authorizedSyncConnections.remove(event.connectionId);
+      final disconnectedId = event.connectionId!;
+      final pendingDeviceId = _syncConnectionDeviceIds.remove(disconnectedId);
+      if (pendingDeviceId != null) _approvalDialogsOpen.remove(pendingDeviceId);
+      _authorizedSyncConnections.remove(disconnectedId);
+      _pendingPairingCodes.remove(disconnectedId);
+      final pendingResponse = _pairingResponses.remove(disconnectedId);
+      if (pendingResponse != null && !pendingResponse.isCompleted) {
+        pendingResponse.complete(false);
+      }
       _incomingSnapshots.remove(event.connectionId);
       _incomingSnapshotDigests.remove(event.connectionId);
       _incomingSnapshotCoveredOperations.remove(event.connectionId);
@@ -2568,6 +2578,13 @@ class _HomePageState extends State<HomePage> {
     _pendingPairingCodes.remove(connectionId);
     _pairingResponses.remove(connectionId);
     _approvalDialogsOpen.remove(remoteId);
+    // Revocation or disconnect may happen while the manager is waiting for
+    // the employee's code. Never complete enrollment after that connection
+    // has been cancelled or its live Bluetooth peer has changed.
+    if (_syncConnectionDeviceIds[connectionId] != remoteId ||
+        _bluetoothSync.addressFor(connectionId) != peerAddress) {
+      return;
+    }
     if (confirmed != true || !codeValid) {
       await _bluetoothSync.send(connectionId, {
         'type': 'authorization',
@@ -2746,12 +2763,17 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _disconnectAuthorizedDevice(String deviceId) async {
-    final connectionIds = _authorizedSyncConnections.entries
-        .where((entry) => entry.value == deviceId)
-        .map((entry) => entry.key)
-        .toList();
+    final connectionIds = <String>{
+      ..._authorizedSyncConnections.entries
+          .where((entry) => entry.value == deviceId)
+          .map((entry) => entry.key),
+      ..._syncConnectionDeviceIds.entries
+          .where((entry) => entry.value == deviceId)
+          .map((entry) => entry.key),
+    }.toList();
     for (final connectionId in connectionIds) {
       _authorizedSyncConnections.remove(connectionId);
+      _syncConnectionDeviceIds.remove(connectionId);
       _incomingSnapshots.remove(connectionId);
       _incomingSnapshotDigests.remove(connectionId);
       _incomingSnapshotCoveredOperations.remove(connectionId);
@@ -2975,6 +2997,7 @@ class _HomePageState extends State<HomePage> {
       final remoteId = message['deviceId']?.toString() ?? '';
       if (remoteId.isEmpty || remoteId == await _syncDeviceId()) return;
       if (authenticatedRole.value == 'manager') {
+        _syncConnectionDeviceIds[connectionId] = remoteId;
         final peerAddress = _bluetoothSync.addressFor(connectionId) ?? '';
         if (peerAddress.isEmpty) {
           await _bluetoothSync.send(connectionId, {
