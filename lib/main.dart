@@ -1682,9 +1682,10 @@ class _HomePageState extends State<HomePage> {
           existing['workspaceId']?.toString().trim() == workspace;
       final suppliedToken = hello['pairingToken']?.toString() ?? '';
       if(alreadyLinkedToThisManager && storedToken != null && storedToken.isNotEmpty &&
-          (suppliedToken.isEmpty || suppliedToken == storedToken)){
-        // Recover an already-approved first pairing if the authorization packet
-        // or the employee's local save was interrupted by a disconnect.
+          suppliedToken == storedToken){
+        // A previously approved device must prove possession of its saved token.
+        // If the first approval packet was lost, require a fresh manager approval
+        // rather than silently trusting a device that only claims the same IDs.
         _authorizedSyncConnections[connectionId]=remoteId;
         await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':true,'pairingToken':storedToken,
           'forceSnapshot':hello['snapshotComplete']!=true,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
