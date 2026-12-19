@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class TrustedBluetoothDevicesPage extends StatefulWidget {
-  const TrustedBluetoothDevicesPage({super.key, required this.onRevoke});
+  const TrustedBluetoothDevicesPage({super.key, required this.onRevoke, required this.storageKey});
   final Future<void> Function(String deviceId) onRevoke;
+  final String storageKey;
 
   @override
   State<TrustedBluetoothDevicesPage> createState() => _TrustedBluetoothDevicesPageState();
@@ -20,7 +21,7 @@ class _TrustedBluetoothDevicesPageState extends State<TrustedBluetoothDevicesPag
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      _devices = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+      _devices = prefs.getStringList(widget.storageKey) ?? <String>[];
       _loading = false;
     });
   }
