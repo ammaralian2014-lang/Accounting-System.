@@ -16160,7 +16160,7 @@ class _HomePageState extends State<HomePage> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, refresh) => AlertDialog(
-          title: const Text('تنسيق الطباعة'),
+          title: const Text('إعدادات طباعة التقارير'),
           content: SizedBox(
             width: 560,
             child: SingleChildScrollView(
@@ -17153,7 +17153,7 @@ class _HomePageState extends State<HomePage> {
                 onTap: editInvoiceFontSettings,
               ),
               ListTile(
-                title: const Text('تنسيق الطباعة'),
+                title: const Text('إعدادات طباعة التقارير'),
                 subtitle: const Text(
                   'تعديل رأس التقارير وتذييلها وعبارة نهاية الفاتورة',
                 ),
