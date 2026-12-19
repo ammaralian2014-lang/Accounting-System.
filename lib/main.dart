@@ -4795,7 +4795,7 @@ class _HomePageState extends State<HomePage> {
                               if (sale && value == 'زبون نقدي') {
                                 payment = 'نقدي';
                                 paidTouched = false;
-                                paidController.text = invoiceTotal.toString();
+                                paidController.text = netInvoiceTotal.toString();
                               }
                             }),
                           ),
@@ -6089,7 +6089,7 @@ class _HomePageState extends State<HomePage> {
                                 Navigator.pop(dialogContext, {
                                   'party': effectiveParty,
                                   'date': dateController.text.trim(),
-                                  'payment': paidNow >= totalNow - 0.000001
+                                  'payment': paidNow >= netTotalNow - 0.000001
                                       ? 'نقدي'
                                       : 'آجل',
                                   'paidAmount': paidNow,
@@ -11986,7 +11986,7 @@ class _HomePageState extends State<HomePage> {
               !day.isBefore(dateOnly(start)) &&
               !day.isAfter(dateOnly(end));
         })
-        .fold<double>(0, (a, b) => a + n(b['total']));
+        .fold<double>(0, (a, b) => a + salesNetRowTotal(b));
   }
 
   Widget reportCategory(String title, double value) {
