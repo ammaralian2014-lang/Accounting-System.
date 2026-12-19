@@ -9495,13 +9495,28 @@ class _HomePageState extends State<HomePage> {
         ? '--:--'
         : '${created.hour.toString().padLeft(2, '0')}:${created.minute.toString().padLeft(2, '0')}';
     String invoiceTokenText(String template) => template
-        .replaceAll('{اسم النشاط التجاري}', (settings['storeName'] ?? 'اسم النشاط التجاري').toString())
+        .replaceAll(
+          '{اسم النشاط التجاري}',
+          (settings['storeName'] ?? 'اسم النشاط التجاري').toString(),
+        )
         .replaceAll('{الهاتف}', (settings['storePhone'] ?? '').toString())
         .replaceAll('{العنوان}', (settings['storeAddress'] ?? '').toString())
-        .replaceAll('{السجل التجاري}', (settings['storeCommercialRegister'] ?? '').toString())
-        .replaceAll('{الرقم الضريبي}', (settings['storeTaxNumber'] ?? '').toString())
-        .replaceAll('{بيانات أخرى}', (settings['storeOtherDetails'] ?? '').toString())
-        .replaceAll('{رقم الفاتورة}', (invoice['invoiceNumber'] ?? '-').toString())
+        .replaceAll(
+          '{السجل التجاري}',
+          (settings['storeCommercialRegister'] ?? '').toString(),
+        )
+        .replaceAll(
+          '{الرقم الضريبي}',
+          (settings['storeTaxNumber'] ?? '').toString(),
+        )
+        .replaceAll(
+          '{بيانات أخرى}',
+          (settings['storeOtherDetails'] ?? '').toString(),
+        )
+        .replaceAll(
+          '{رقم الفاتورة}',
+          (invoice['invoiceNumber'] ?? '-').toString(),
+        )
         .replaceAll('{التاريخ}', dateText)
         .replaceAll('{الوقت}', timeText)
         .replaceAll('{اسم الزبون}', (invoice['party'] ?? '-').toString());
@@ -9509,12 +9524,16 @@ class _HomePageState extends State<HomePage> {
       try {
         final hex = value.toString().replaceAll('#', '').trim();
         final parsed = int.parse(hex, radix: 16);
-        return PdfColor(((parsed >> 16) & 255) / 255,
-            ((parsed >> 8) & 255) / 255, (parsed & 255) / 255);
+        return PdfColor(
+          ((parsed >> 16) & 255) / 255,
+          ((parsed >> 8) & 255) / 255,
+          (parsed & 255) / 255,
+        );
       } catch (_) {
         return fallback;
       }
     }
+
     final invoiceHeader = settings['invoicePrintHeader'] is Map
         ? Map<String, dynamic>.from(settings['invoicePrintHeader'] as Map)
         : <String, dynamic>{};
@@ -9526,10 +9545,14 @@ class _HomePageState extends State<HomePage> {
     final invoiceHeaderSize = a4Pdf
         ? a4FontSize
         : ((invoiceHeader['fontSize'] as num?)?.toDouble() ?? smallSize)
-              .clamp(5.0, 20.0).toDouble();
-    final invoiceHeaderAlignment = (invoiceHeader['alignment'] ?? 'وسط').toString();
+              .clamp(5.0, 20.0)
+              .toDouble();
+    final invoiceHeaderAlignment = (invoiceHeader['alignment'] ?? 'وسط')
+        .toString();
     final invoiceHeaderColor = invoiceConfigColor(
-      invoiceHeader['color'] ?? '#666666', PdfColors.grey700);
+      invoiceHeader['color'] ?? '#666666',
+      PdfColors.grey700,
+    );
     final ending = settings['invoicePrintEnding'] is Map
         ? Map<String, dynamic>.from(settings['invoicePrintEnding'] as Map)
         : <String, dynamic>{};
@@ -9539,10 +9562,13 @@ class _HomePageState extends State<HomePage> {
     final endingSize = a4Pdf
         ? a4FontSize
         : ((ending['fontSize'] as num?)?.toDouble() ?? 10.0)
-              .clamp(7.0, 16.0).toDouble();
+              .clamp(7.0, 16.0)
+              .toDouble();
     final endingAlignment = (ending['alignment'] ?? 'وسط').toString();
     final endingColor = invoiceConfigColor(
-      ending['color'] ?? '#222222', PdfColors.grey900);
+      ending['color'] ?? '#222222',
+      PdfColors.grey900,
+    );
     doc.addPage(
       pw.MultiPage(
         pageFormat: selectedPaper == 'a4'
@@ -9580,24 +9606,31 @@ class _HomePageState extends State<HomePage> {
                             : invoiceHeaderAlignment == 'يسار'
                             ? pw.CrossAxisAlignment.start
                             : pw.CrossAxisAlignment.center,
-                        children: invoiceHeaderText.split('\n').asMap().entries.map((entry) =>
-                          pw.Text(
-                            entry.value,
-                            textAlign: invoiceHeaderAlignment == 'يمين'
-                                ? pw.TextAlign.right
-                                : invoiceHeaderAlignment == 'يسار'
-                                ? pw.TextAlign.left
-                                : pw.TextAlign.center,
-                            style: pw.TextStyle(
-                              font: font,
-                              fontSize: entry.key == 0 ? storeTitleSize : invoiceHeaderSize,
-                              fontWeight: entry.key == 0
-                                  ? pw.FontWeight.bold
-                                  : pw.FontWeight.normal,
-                              color: invoiceHeaderColor,
-                            ),
-                          ),
-                        ).toList(),
+                        children: invoiceHeaderText
+                            .split('\n')
+                            .asMap()
+                            .entries
+                            .map(
+                              (entry) => pw.Text(
+                                entry.value,
+                                textAlign: invoiceHeaderAlignment == 'يمين'
+                                    ? pw.TextAlign.right
+                                    : invoiceHeaderAlignment == 'يسار'
+                                    ? pw.TextAlign.left
+                                    : pw.TextAlign.center,
+                                style: pw.TextStyle(
+                                  font: font,
+                                  fontSize: entry.key == 0
+                                      ? storeTitleSize
+                                      : invoiceHeaderSize,
+                                  fontWeight: entry.key == 0
+                                      ? pw.FontWeight.bold
+                                      : pw.FontWeight.normal,
+                                  color: invoiceHeaderColor,
+                                ),
+                              ),
+                            )
+                            .toList(),
                       ),
                     ),
                     pw.Divider(thickness: .7),
@@ -15889,9 +15922,10 @@ class _HomePageState extends State<HomePage> {
         ? Map<String, dynamic>.from(settings['invoicePrintEnding'] as Map)
         : <String, dynamic>{};
     final headerController = TextEditingController(
-      text: (header['content'] ??
-              '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}\nالسجل التجاري: {السجل التجاري}\nالرقم الضريبي: {الرقم الضريبي}\n{بيانات أخرى}')
-          .toString(),
+      text:
+          (header['content'] ??
+                  '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}\nالسجل التجاري: {السجل التجاري}\nالرقم الضريبي: {الرقم الضريبي}\n{بيانات أخرى}')
+              .toString(),
     );
     final footerController = TextEditingController(
       text: (footer['content'] ?? 'شكراً لثقتكم بـ{اسم النشاط التجاري}')
@@ -15901,7 +15935,9 @@ class _HomePageState extends State<HomePage> {
       'storeTitle': TextEditingController(
         text: (fonts['storeTitle'] ?? 15).toString(),
       ),
-      'header': TextEditingController(text: (fonts['header'] ?? 8.5).toString()),
+      'header': TextEditingController(
+        text: (fonts['header'] ?? 8.5).toString(),
+      ),
       'details': TextEditingController(
         text: (fonts['details'] ?? 8.5).toString(),
       ),
@@ -15909,18 +15945,15 @@ class _HomePageState extends State<HomePage> {
       'totals': TextEditingController(
         text: (fonts['totals'] ?? 8.5).toString(),
       ),
-      'footer': TextEditingController(
-        text: (fonts['footer'] ?? 10).toString(),
-      ),
+      'footer': TextEditingController(text: (fonts['footer'] ?? 10).toString()),
     };
-    var headerSize =
-        (header['fontSize'] as num?)?.toDouble() ?? 8.5;
-    var footerSize =
-        (footer['fontSize'] as num?)?.toDouble() ?? 10.0;
+    var headerSize = (header['fontSize'] as num?)?.toDouble() ?? 8.5;
+    var footerSize = (footer['fontSize'] as num?)?.toDouble() ?? 10.0;
     var headerAlignment = (header['alignment'] ?? 'وسط').toString();
     var footerAlignment = (footer['alignment'] ?? 'وسط').toString();
     var invoicePaperWidth =
-        (int.tryParse(settings['invoicePaperWidth']?.toString() ?? '') ?? 80) == 58
+        (int.tryParse(settings['invoicePaperWidth']?.toString() ?? '') ?? 80) ==
+            58
         ? 58
         : 80;
     var invoiceDefaultPrintFormat =
@@ -15930,8 +15963,7 @@ class _HomePageState extends State<HomePage> {
     final invoiceA4Style = settings['invoiceA4Style'] is Map
         ? Map<String, dynamic>.from(settings['invoiceA4Style'] as Map)
         : <String, dynamic>{};
-    var invoiceA4Alignment =
-        (invoiceA4Style['alignment'] ?? 'يمين').toString();
+    var invoiceA4Alignment = (invoiceA4Style['alignment'] ?? 'يمين').toString();
     var invoiceA4Spacing =
         (invoiceA4Style['lineSpacing'] as num?)?.toDouble() ?? 1.0;
     var invoiceA4Bold = invoiceA4Style['bold'] == true;
@@ -15950,8 +15982,10 @@ class _HomePageState extends State<HomePage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('رأس الفاتورة',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  const Text(
+                    'رأس الفاتورة',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: headerController,
@@ -15959,16 +15993,19 @@ class _HomePageState extends State<HomePage> {
                     maxLines: 6,
                     decoration: const InputDecoration(
                       labelText: 'محتوى رأس الفاتورة',
-                      helperText: 'المتغيرات: {اسم النشاط التجاري}، {الهاتف}، {العنوان}، {السجل التجاري}، {الرقم الضريبي}، {بيانات أخرى}',
+                      helperText:
+                          'المتغيرات: {اسم النشاط التجاري}، {الهاتف}، {العنوان}، {السجل التجاري}، {الرقم الضريبي}، {بيانات أخرى}',
                       border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Row(children: [
-                    const Text('حجم خط الرأس'),
-                    const Spacer(),
-                    Text(headerSize.toStringAsFixed(1)),
-                  ]),
+                  Row(
+                    children: [
+                      const Text('حجم خط الرأس'),
+                      const Spacer(),
+                      Text(headerSize.toStringAsFixed(1)),
+                    ],
+                  ),
                   Slider(
                     value: headerSize.clamp(6.0, 20.0).toDouble(),
                     min: 6,
@@ -15977,10 +16014,13 @@ class _HomePageState extends State<HomePage> {
                     onChanged: (v) => refresh(() => headerSize = v),
                   ),
                   DropdownButtonFormField<String>(
-                    initialValue: ['يمين', 'وسط', 'يسار'].contains(headerAlignment)
+                    initialValue:
+                        ['يمين', 'وسط', 'يسار'].contains(headerAlignment)
                         ? headerAlignment
                         : 'وسط',
-                    decoration: const InputDecoration(labelText: 'محاذاة رأس الفاتورة'),
+                    decoration: const InputDecoration(
+                      labelText: 'محاذاة رأس الفاتورة',
+                    ),
                     items: const ['يمين', 'وسط', 'يسار']
                         .map((v) => DropdownMenuItem(value: v, child: Text(v)))
                         .toList(),
@@ -15989,8 +16029,10 @@ class _HomePageState extends State<HomePage> {
                     },
                   ),
                   const Divider(height: 28),
-                  const Text('تذييل الفاتورة',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  const Text(
+                    'تذييل الفاتورة',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: footerController,
@@ -15998,15 +16040,18 @@ class _HomePageState extends State<HomePage> {
                     maxLines: 4,
                     decoration: const InputDecoration(
                       labelText: 'محتوى تذييل الفاتورة',
-                      helperText: 'يمكنك استخدام {اسم النشاط التجاري} و{الهاتف} و{العنوان}',
+                      helperText:
+                          'يمكنك استخدام {اسم النشاط التجاري} و{الهاتف} و{العنوان}',
                       border: OutlineInputBorder(),
                     ),
                   ),
-                  Row(children: [
-                    const Text('حجم خط التذييل'),
-                    const Spacer(),
-                    Text(footerSize.toStringAsFixed(1)),
-                  ]),
+                  Row(
+                    children: [
+                      const Text('حجم خط التذييل'),
+                      const Spacer(),
+                      Text(footerSize.toStringAsFixed(1)),
+                    ],
+                  ),
                   Slider(
                     value: footerSize.clamp(6.0, 20.0).toDouble(),
                     min: 6,
@@ -16015,10 +16060,13 @@ class _HomePageState extends State<HomePage> {
                     onChanged: (v) => refresh(() => footerSize = v),
                   ),
                   DropdownButtonFormField<String>(
-                    initialValue: ['يمين', 'وسط', 'يسار'].contains(footerAlignment)
+                    initialValue:
+                        ['يمين', 'وسط', 'يسار'].contains(footerAlignment)
                         ? footerAlignment
                         : 'وسط',
-                    decoration: const InputDecoration(labelText: 'محاذاة تذييل الفاتورة'),
+                    decoration: const InputDecoration(
+                      labelText: 'محاذاة تذييل الفاتورة',
+                    ),
                     items: const ['يمين', 'وسط', 'يسار']
                         .map((v) => DropdownMenuItem(value: v, child: Text(v)))
                         .toList(),
@@ -16027,8 +16075,10 @@ class _HomePageState extends State<HomePage> {
                     },
                   ),
                   const Divider(height: 28),
-                  const Text('أحجام خطوط عناصر الفاتورة',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  const Text(
+                    'أحجام خطوط عناصر الفاتورة',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
                   const SizedBox(height: 8),
                   ...[
                     ('storeTitle', 'اسم المتجر'),
@@ -16036,37 +16086,48 @@ class _HomePageState extends State<HomePage> {
                     ('details', 'معلومات الفاتورة'),
                     ('table', 'جدول الأصناف'),
                     ('totals', 'الإجماليات'),
-                  ].map((entry) => Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: TextField(
-                      controller: sizeControllers[entry.$1],
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: entry.$2,
-                        border: const OutlineInputBorder(),
-                        isDense: true,
+                  ].map(
+                    (entry) => Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: TextField(
+                        controller: sizeControllers[entry.$1],
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: entry.$2,
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
                       ),
                     ),
-                  )),
+                  ),
                   const Divider(height: 28),
-                  const Text('مقاس ورق الفاتورة',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  const Text(
+                    'مقاس ورق الفاتورة',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
                     initialValue: invoiceDefaultPrintFormat,
-                    decoration: const InputDecoration(labelText: 'المقاس الافتراضي'),
+                    decoration: const InputDecoration(
+                      labelText: 'المقاس الافتراضي',
+                    ),
                     items: const [
                       DropdownMenuItem(value: 'roll', child: Text('رول حراري')),
                       DropdownMenuItem(value: 'a4', child: Text('A4')),
                     ],
                     onChanged: (v) {
-                      if (v != null) refresh(() => invoiceDefaultPrintFormat = v);
+                      if (v != null)
+                        refresh(() => invoiceDefaultPrintFormat = v);
                     },
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<int>(
                     initialValue: invoicePaperWidth,
-                    decoration: const InputDecoration(labelText: 'عرض الورق الحراري'),
+                    decoration: const InputDecoration(
+                      labelText: 'عرض الورق الحراري',
+                    ),
                     items: const [
                       DropdownMenuItem(value: 58, child: Text('58 مم')),
                       DropdownMenuItem(value: 80, child: Text('80 مم')),
@@ -16075,11 +16136,13 @@ class _HomePageState extends State<HomePage> {
                       if (v != null) refresh(() => invoicePaperWidth = v);
                     },
                   ),
-                  Row(children: [
-                    const Text('حجم خط A4'),
-                    const Spacer(),
-                    Text(invoiceA4FontSize.toStringAsFixed(0)),
-                  ]),
+                  Row(
+                    children: [
+                      const Text('حجم خط A4'),
+                      const Spacer(),
+                      Text(invoiceA4FontSize.toStringAsFixed(0)),
+                    ],
+                  ),
                   Slider(
                     value: invoiceA4FontSize.clamp(9.0, 13.0).toDouble(),
                     min: 9,
@@ -16091,7 +16154,9 @@ class _HomePageState extends State<HomePage> {
                     initialValue: ['يمين', 'وسط'].contains(invoiceA4Alignment)
                         ? invoiceA4Alignment
                         : 'يمين',
-                    decoration: const InputDecoration(labelText: 'محاذاة تفاصيل A4'),
+                    decoration: const InputDecoration(
+                      labelText: 'محاذاة تفاصيل A4',
+                    ),
                     items: const ['يمين', 'وسط']
                         .map((v) => DropdownMenuItem(value: v, child: Text(v)))
                         .toList(),
@@ -16099,11 +16164,13 @@ class _HomePageState extends State<HomePage> {
                       if (v != null) refresh(() => invoiceA4Alignment = v);
                     },
                   ),
-                  Row(children: [
-                    const Text('التباعد بين الأصناف'),
-                    const Spacer(),
-                    Text(invoiceA4Spacing.toStringAsFixed(1)),
-                  ]),
+                  Row(
+                    children: [
+                      const Text('التباعد بين الأصناف'),
+                      const Spacer(),
+                      Text(invoiceA4Spacing.toStringAsFixed(1)),
+                    ],
+                  ),
                   Slider(
                     value: invoiceA4Spacing.clamp(0.0, 6.0).toDouble(),
                     min: 0,
@@ -16131,9 +16198,9 @@ class _HomePageState extends State<HomePage> {
               label: const Text('حفظ إعدادات الفواتير'),
               onPressed: () async {
                 double readSize(String key, double fallback) =>
-                    double.tryParse(sizeControllers[key]!.text)
-                        ?.clamp(5.0, 24.0)
-                        .toDouble() ??
+                    double.tryParse(
+                      sizeControllers[key]!.text,
+                    )?.clamp(5.0, 24.0).toDouble() ??
                     fallback;
                 settings['invoicePrintHeader'] = {
                   'content': headerController.text,
@@ -16156,7 +16223,8 @@ class _HomePageState extends State<HomePage> {
                   'footer': footerSize,
                 };
                 settings['invoicePaperWidth'] = invoicePaperWidth;
-                settings['invoiceDefaultPrintFormat'] = invoiceDefaultPrintFormat;
+                settings['invoiceDefaultPrintFormat'] =
+                    invoiceDefaultPrintFormat;
                 settings['invoiceA4FontSize'] = invoiceA4FontSize;
                 settings['invoiceA4Style'] = {
                   'alignment': invoiceA4Alignment,
