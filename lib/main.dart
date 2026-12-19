@@ -15890,7 +15890,7 @@ class _HomePageState extends State<HomePage> {
         : <String, dynamic>{};
     final headerController = TextEditingController(
       text: (header['content'] ??
-              '{اسم النشاط التجاري}\\nالهاتف: {الهاتف}\\nالعنوان: {العنوان}\\nالسجل التجاري: {السجل التجاري}\\nالرقم الضريبي: {الرقم الضريبي}\\n{بيانات أخرى}')
+              '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}\nالسجل التجاري: {السجل التجاري}\nالرقم الضريبي: {الرقم الضريبي}\n{بيانات أخرى}')
           .toString(),
     );
     final footerController = TextEditingController(
@@ -16168,8 +16168,6 @@ class _HomePageState extends State<HomePage> {
                 if (mounted) setState(() {});
                 msg('تم حفظ إعدادات طباعة الفواتير');
               },
-              icon: const Icon(Icons.save),
-              label: const Text('حفظ الإعدادات'),
             ),
           ],
         ),
