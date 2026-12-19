@@ -2581,8 +2581,12 @@ class _HomePageState extends State<HomePage> {
     // Revocation or disconnect may happen while the manager is waiting for
     // the employee's code. Never complete enrollment after that connection
     // has been cancelled or its live Bluetooth peer has changed.
-    if (_syncConnectionDeviceIds[connectionId] != remoteId ||
-        _bluetoothSync.addressFor(connectionId) != peerAddress) {
+    if (!SyncPairingPolicy.isPendingPairingStillValid(
+      expectedDeviceId: remoteId,
+      activeDeviceId: _syncConnectionDeviceIds[connectionId],
+      expectedAddress: peerAddress,
+      activeAddress: _bluetoothSync.addressFor(connectionId),
+    )) {
       return;
     }
     if (confirmed != true || !codeValid) {
