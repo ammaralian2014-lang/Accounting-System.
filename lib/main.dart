@@ -5000,8 +5000,8 @@ class _HomePageState extends State<HomePage> {
             // تكرار قراءة نفس الصنف المحدد يزيد الكمية دون إنشاء سطر جديد.
             if (selectedChoice == nextChoice) {
               refresh(() {
-                quantityController.text =
-                    (n(quantityController.text) + 1).toString();
+                quantityController.text = (n(quantityController.text) + 1)
+                    .toString();
               });
               scannedBarcodeCount++;
               showBarcodeSuccess();
@@ -5013,7 +5013,8 @@ class _HomePageState extends State<HomePage> {
               final currentItem = itemFromInvoiceChoice(selectedChoice!, items);
               final currentQuantity = n(quantityController.text);
               final currentPrice = n(priceController.text);
-              final currentUnit = selectedUnit ??
+              final currentUnit =
+                  selectedUnit ??
                   currentItem?['unit']?.toString() ??
                   defaultUnit;
               final currentFactor = unitFactor(
@@ -5038,15 +5039,18 @@ class _HomePageState extends State<HomePage> {
                 final currentType = normalizeType(currentItem['type']);
                 final requestedBase = currentQuantity / currentFactor;
                 final alreadyAdded = lines
-                    .where((line) =>
-                        line['name'] == currentName &&
-                        normalizeType(line['type']) == currentType)
+                    .where(
+                      (line) =>
+                          line['name'] == currentName &&
+                          normalizeType(line['type']) == currentType,
+                    )
                     .fold<double>(
                       0,
                       (sum, line) =>
                           sum + n(line['baseQuantity'] ?? line['quantity']),
                     );
-                final available = stock(currentName, currentType) - alreadyAdded;
+                final available =
+                    stock(currentName, currentType) - alreadyAdded;
                 if (requestedBase > available + 0.0000001) {
                   msg(
                     'الكمية المطلوبة من $currentName غير متوفرة. '
@@ -5058,11 +5062,13 @@ class _HomePageState extends State<HomePage> {
 
               final currentName = currentItem['name'].toString();
               final currentType = normalizeType(currentItem['type']);
-              final existingIndex = lines.indexWhere((line) =>
-                  line['name'] == currentName &&
-                  normalizeType(line['type']) == currentType &&
-                  (line['unit']?.toString() ?? defaultUnit) == currentUnit &&
-                  (n(line['price']) - currentPrice).abs() < 0.0000001);
+              final existingIndex = lines.indexWhere(
+                (line) =>
+                    line['name'] == currentName &&
+                    normalizeType(line['type']) == currentType &&
+                    (line['unit']?.toString() ?? defaultUnit) == currentUnit &&
+                    (n(line['price']) - currentPrice).abs() < 0.0000001,
+              );
               if (existingIndex >= 0) {
                 final existing = lines[existingIndex];
                 final newQuantity = n(existing['quantity']) + currentQuantity;
@@ -5136,8 +5142,7 @@ class _HomePageState extends State<HomePage> {
                       detectionSpeed: DetectionSpeed.noDuplicates,
                       onDetect: (capture) {
                         if (capture.barcodes.isEmpty) return;
-                        final code =
-                            capture.barcodes.first.rawValue?.trim();
+                        final code = capture.barcodes.first.rawValue?.trim();
                         if (code == null || code.isEmpty) return;
                         handleInvoiceBarcode(code);
                       },
