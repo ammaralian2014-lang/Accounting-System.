@@ -9811,32 +9811,6 @@ class _HomePageState extends State<HomePage> {
         );
       }
 
-      // Render the existing Arabic PDF as an image to preserve shaping and RTL.
-      final pdfBytes = await buildSalesInvoicePdf(
-        invoice,
-        paperSize: paperWidth,
-      );
-      final profile = await CapabilityProfile.load();
-      final generator = Generator(
-        paperWidth == '58' ? PaperSize.mm58 : PaperSize.mm80,
-        profile,
-      );
-      final printBytes = <int>[];
-      final dpi = paperWidth == '58' ? 168.0 : 183.0;
-      var pageCount = 0;
-      await for (final page in Printing.raster(pdfBytes, dpi: dpi)) {
-        printBytes.addAll(
-          generator.imageRaster(page.asImage(), align: PosAlign.center),
-        );
-        printBytes.addAll(generator.feed(1));
-        pageCount++;
-      }
-      if (pageCount == 0 || printBytes.isEmpty) {
-        throw Exception('تعذر تحويل الفاتورة إلى صورة للطباعة.');
-      }
-      printBytes.addAll(generator.feed(2));
-      printBytes.addAll(generator.cut());
-
       bool connected;
       switch (connection) {
         case 'bluetooth':
@@ -9872,8 +9846,37 @@ class _HomePageState extends State<HomePage> {
           );
       }
       if (!connected) {
-        throw Exception('تعذر الاتصال بالطابعة. تحقق من تشغيلها واتصالها.');
+        msg('الرجاء الاتصال بالطابعة الحرارية ثم المحاولة مرة أخرى.');
+        return;
       }
+
+      // لا نجهّز صورة الفاتورة إلا بعد نجاح الاتصال لتجنب استهلاك الموارد عند انقطاع الطابعة.
+      // Render the existing Arabic PDF as an image to preserve shaping and RTL.
+      final pdfBytes = await buildSalesInvoicePdf(
+        invoice,
+        paperSize: paperWidth,
+      );
+      final profile = await CapabilityProfile.load();
+      final generator = Generator(
+        paperWidth == '58' ? PaperSize.mm58 : PaperSize.mm80,
+        profile,
+      );
+      final printBytes = <int>[];
+      final dpi = paperWidth == '58' ? 168.0 : 183.0;
+      var pageCount = 0;
+      await for (final page in Printing.raster(pdfBytes, dpi: dpi)) {
+        printBytes.addAll(
+          generator.imageRaster(page.asImage(), align: PosAlign.center),
+        );
+        printBytes.addAll(generator.feed(1));
+        pageCount++;
+      }
+      if (pageCount == 0 || printBytes.isEmpty) {
+        throw Exception('تعذر تحويل الفاتورة إلى صورة للطباعة.');
+      }
+      printBytes.addAll(generator.feed(2));
+      printBytes.addAll(generator.cut());
+
 
       // Android Bluetooth printers may finish connecting asynchronously.
       if (printerType == PrinterType.bluetooth) {
