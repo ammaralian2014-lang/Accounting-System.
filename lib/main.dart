@@ -290,7 +290,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     if (savedLicense != null && !validLicense) {
       await _licenseSecureStorage.delete(key: _licenseStorageKey);
     }
-    final accounts = prefs.getStringList(_accountsStorageKey) ?? [];
     final savedUsername = prefs.getString(_savedLoginUsernameKey) ?? '';
     final rememberLogin = prefs.getBool(_rememberLoginKey) ?? false;
     final savedPassword = rememberLogin
