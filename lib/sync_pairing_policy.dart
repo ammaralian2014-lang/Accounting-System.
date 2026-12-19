@@ -52,4 +52,15 @@ class SyncPairingPolicy {
       respondingWorkspace.trim().isNotEmpty &&
       suppliedPairingToken.isNotEmpty &&
       (trustedReconnect || firstPairingAfterChallenge);
+
+  static bool isPendingPairingStillValid({
+    required String expectedDeviceId,
+    required String? activeDeviceId,
+    required String expectedAddress,
+    required String? activeAddress,
+  }) =>
+      expectedDeviceId.isNotEmpty &&
+      expectedAddress.isNotEmpty &&
+      activeDeviceId == expectedDeviceId &&
+      activeAddress == expectedAddress;
 }
