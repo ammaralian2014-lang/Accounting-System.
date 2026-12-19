@@ -145,6 +145,7 @@ const int _trialSaleLimit = 5;
 final ValueNotifier<String> authenticatedRole = ValueNotifier<String>('manager');
 final ValueNotifier<String> authenticatedUsername = ValueNotifier<String>('');
 final ValueNotifier<int> authLockSignal = ValueNotifier<int>(0);
+final ValueNotifier<int> authLogoutSignal = ValueNotifier<int>(0);
 
 const Map<int, String> _pagePermissionLabels = {
   0: 'الرئيسية', 1: 'المشتريات', 2: 'المخزون', 6: 'المبيعات',
@@ -210,6 +211,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     authLockSignal.addListener(_externalLock);
+    authLogoutSignal.addListener(_externalLogout);
     _loadAuth();
   }
 
@@ -370,6 +372,23 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
 
   void _externalLock() => _lock();
 
+  Future<void> _externalLogout() async {
+    _idleTimer?.cancel();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_savedLoginUsernameKey);
+    await prefs.setBool(_rememberLoginKey, false);
+    await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+    if (!mounted) return;
+    setState(() {
+      _unlocked = false;
+      _user.clear();
+      _pass.clear();
+      _rememberLogin = false;
+      _error = '';
+    });
+    authenticatedUsername.value = '';
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
@@ -386,6 +405,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     authLockSignal.removeListener(_externalLock);
+    authLogoutSignal.removeListener(_externalLogout);
     _idleTimer?.cancel();
     _user.dispose(); _pass.dispose(); _managerName.dispose(); _managerPass.dispose(); _managerPass2.dispose(); _licenseInput.dispose();
     super.dispose();
@@ -9521,7 +9541,7 @@ class _HomePageState extends State<HomePage> {
                 title: const Text('تسجيل الخروج', style: TextStyle(color: Colors.red)),
                 onTap: () {
                   _scaffoldKey.currentState?.closeDrawer();
-                  authLockSignal.value++;
+                  authLogoutSignal.value++;
                 },
               ),
             ],
