@@ -1527,18 +1527,40 @@ class _HomePageState extends State<HomePage> {
     return '';
   }
 
+  String _syncPreferenceKey(String key) => _accountScopedStorageKey('sync_$key');
+
+  String _syncPairingTokenKey() => 'bluetooth_manager_pairing_token_${Uri.encodeComponent(authenticatedUsername.value.trim().toLowerCase())}';
+
+  Future<Map<String, dynamic>> _currentLoginAccount() async {
+    final prefs = await SharedPreferences.getInstance();
+    final accounts = (prefs.getStringList(_accountsStorageKey) ?? <String>[])
+        .map((raw) {
+          try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); }
+          catch (_) { return <String, dynamic>{}; }
+        })
+        .where((account) => account.isNotEmpty)
+        .toList();
+    return accounts.firstWhere(
+      (account) => account['username']?.toString().toLowerCase() == authenticatedUsername.value.trim().toLowerCase(),
+      orElse: () => <String, dynamic>{},
+    );
+  }
+
   Future<void> _handleBluetoothSyncEvent(BluetoothSyncEvent event) async {
     if (!mounted) return;
     if (event.type == 'connected' && event.connectionId != null) {
       try {
         final deviceId = await _syncDeviceId();
         const secureStorage = FlutterSecureStorage();
-        final pairingToken = await secureStorage.read(key: 'bluetooth_manager_pairing_token');
+        final account = await _currentLoginAccount();
+        final pairingToken = await secureStorage.read(key: _syncPairingTokenKey());
         final prefs = await SharedPreferences.getInstance();
         await _bluetoothSync.send(event.connectionId!, {
           'type': 'hello', 'protocol': 1, 'deviceId': deviceId,
           'role': authenticatedRole.value, 'user': authenticatedUsername.value,
-          'snapshotComplete': prefs.getBool('bluetooth_initial_snapshot_complete') == true,
+          'managerUsername': account['managerUsername']?.toString(),
+          'workspaceId': account['workspaceId']?.toString(),
+          'snapshotComplete': prefs.getBool(_syncPreferenceKey('initial_snapshot_complete')) == true,
           if (pairingToken != null) 'pairingToken': pairingToken,
         });
       } catch (error) {
@@ -1570,16 +1592,23 @@ class _HomePageState extends State<HomePage> {
   Future<void> _authorizeSyncDevice(String connectionId, String remoteId, Map<String, dynamic> hello) async {
     final prefs = await SharedPreferences.getInstance();
     const secureStorage = FlutterSecureStorage();
-    final trusted = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
-    final storedToken = await secureStorage.read(key: 'bluetooth_trusted_device_$remoteId');
+    final trustedKey = _syncPreferenceKey('trusted_bluetooth_devices');
+    final trusted = prefs.getStringList(trustedKey) ?? <String>[];
+    final storedToken = await secureStorage.read(key: 'bluetooth_trusted_device_${Uri.encodeComponent(authenticatedUsername.value.trim().toLowerCase())}_$remoteId');
     if (hello['role']?.toString() != 'employee') {
       await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'employeeRoleRequired'});
+      return;
+    }
+    final linkedManager = hello['managerUsername']?.toString().trim().toLowerCase() ?? '';
+    if (linkedManager.isEmpty || linkedManager != authenticatedUsername.value.trim().toLowerCase()) {
+      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'managerAccountMismatch'});
+      msg('تم رفض الربط: حساب الموظف غير مرتبط بحساب المدير الحالي.');
       return;
     }
     if (trusted.contains(remoteId)) {
       if (storedToken != null && storedToken.isNotEmpty && storedToken == hello['pairingToken']) {
         _authorizedSyncConnections[connectionId] = remoteId;
-        await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': storedToken, 'forceSnapshot': false});
+        await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': storedToken, 'forceSnapshot': false, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString()});
         if (hello['snapshotComplete'] == true) await _sendPendingSyncOperations(connectionId);
       } else {
         await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'invalidDeviceToken'});
@@ -1603,14 +1632,14 @@ class _HomePageState extends State<HomePage> {
     );
     _approvalDialogsOpen.remove(remoteId);
     if (approve == true) {
-      final latest = prefs.getStringList('trusted_bluetooth_devices') ?? <String>[];
+      final latest = prefs.getStringList(trustedKey) ?? <String>[];
       if (!latest.contains(remoteId)) latest.add(remoteId);
-      await prefs.setStringList('trusted_bluetooth_devices', latest);
+      await prefs.setStringList(trustedKey, latest);
       final random = math.Random.secure();
       final token = base64Url.encode(List<int>.generate(32, (_) => random.nextInt(256))).replaceAll('=', '');
-      await secureStorage.write(key: 'bluetooth_trusted_device_$remoteId', value: token);
+      await secureStorage.write(key: 'bluetooth_trusted_device_${Uri.encodeComponent(authenticatedUsername.value.trim().toLowerCase())}_$remoteId', value: token);
       _authorizedSyncConnections[connectionId] = remoteId;
-      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': token, 'forceSnapshot': true});
+      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': token, 'forceSnapshot': true, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString()});
       msg('تم اعتماد الجهاز وربطه.');
     } else {
       await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false});
@@ -1753,16 +1782,28 @@ class _HomePageState extends State<HomePage> {
     if (type == 'authorization') {
       if (message['approved'] == true && (message['pairingToken']?.toString().isNotEmpty ?? false)) {
         const secureStorage = FlutterSecureStorage();
-        await secureStorage.write(key: 'bluetooth_manager_pairing_token', value: message['pairingToken'].toString());
+        await secureStorage.write(key: _syncPairingTokenKey(), value: message['pairingToken'].toString());
         _authorizedSyncConnections[connectionId] = 'manager';
         final prefs = await SharedPreferences.getInstance();
-        if (message['forceSnapshot'] == true) {
-          await prefs.setBool('bluetooth_initial_snapshot_complete', false);
-          await prefs.setBool('bluetooth_initial_snapshot_blocked', false);
+        if (message['workspaceId'] != null) {
+          final accounts = (prefs.getStringList(_accountsStorageKey) ?? <String>[])
+              .map((raw) {
+                try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); }
+                catch (_) { return <String, dynamic>{}; }
+              }).toList();
+          final index = accounts.indexWhere((account) => account['username']?.toString().toLowerCase() == authenticatedUsername.value.trim().toLowerCase());
+          if (index >= 0) {
+            accounts[index]['workspaceId'] = message['workspaceId'].toString();
+            await prefs.setStringList(_accountsStorageKey, accounts.map(jsonEncode).toList());
+          }
         }
-        if (prefs.getBool('bluetooth_initial_snapshot_complete') == true) {
+        if (message['forceSnapshot'] == true) {
+          await prefs.setBool(_syncPreferenceKey('initial_snapshot_complete'), false);
+          await prefs.setBool(_syncPreferenceKey('initial_snapshot_blocked'), false);
+        }
+        if (prefs.getBool(_syncPreferenceKey('initial_snapshot_complete')) == true) {
           await _sendPendingSyncOperations(connectionId);
-        } else if (prefs.getBool('bluetooth_initial_snapshot_blocked') != true) {
+        } else if (prefs.getBool(_syncPreferenceKey('initial_snapshot_blocked')) != true) {
           await _bluetoothSync.send(connectionId, {'type': 'requestSnapshot', 'protocol': 1});
         } else {
           msg('نقل البيانات الأولي متوقف لحماية بيانات هذا الجهاز.');
