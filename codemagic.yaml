@@ -14,7 +14,9 @@ workflows:
     scripts:
       - name: Prepare Android project
         script: |
-          flutter create --platforms=android --project-name=business_accounting_system .
+          test -f android/settings.gradle.kts
+          test -f android/app/build.gradle.kts
+          echo "Using checked-in Android project"
           python3 - <<'PY'
           from pathlib import Path
           import re
