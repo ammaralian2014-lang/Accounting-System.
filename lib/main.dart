@@ -4873,7 +4873,7 @@ class _HomePageState extends State<HomePage> {
                             controller: searchController,
                             autofocus: true,
                             decoration: const InputDecoration(
-                              hintText: 'اكتب اسم الصنف...',
+                              hintText: 'اكتب اسم الصنف أو امسح الباركود...',
                               prefixIcon: Icon(Icons.search),
                               suffixIcon: IconButton(
                                 tooltip: 'مسح باركود بالكاميرا',
