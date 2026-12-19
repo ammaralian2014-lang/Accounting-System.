@@ -4997,10 +4997,12 @@ class _HomePageState extends State<HomePage> {
                           borderRadius: BorderRadius.circular(12),
                           child: MobileScanner(
                             onDetect: (capture) {
-                              if (processingBarcode || capture.barcodes.isEmpty) {
+                              if (processingBarcode ||
+                                  capture.barcodes.isEmpty) {
                                 return;
                               }
-                              final code = capture.barcodes.first.rawValue?.trim();
+                              final code = capture.barcodes.first.rawValue
+                                  ?.trim();
                               if (code == null || code.isEmpty) return;
                               final now = DateTime.now();
                               if (lastScannedCode == code &&
@@ -5037,7 +5039,9 @@ class _HomePageState extends State<HomePage> {
                                   selectedChoice,
                                   items,
                                 );
-                                final currentQuantity = n(quantityController.text);
+                                final currentQuantity = n(
+                                  quantityController.text,
+                                );
                                 final currentPrice = n(priceController.text);
                                 final currentUnit =
                                     selectedUnit ??
@@ -5056,27 +5060,39 @@ class _HomePageState extends State<HomePage> {
                                     currentQuantity <= 0 ||
                                     currentPrice <= 0 ||
                                     currentFactor <= 0) {
-                                  msg('أدخل كمية وسعر صحيحين للصنف السابق قبل مسح التالي');
+                                  msg(
+                                    'أدخل كمية وسعر صحيحين للصنف السابق قبل مسح التالي',
+                                  );
                                   processingBarcode = false;
                                   return;
                                 }
                                 if (sale) {
-                                  final currentName = currentItem['name'].toString();
-                                  final currentType = normalizeType(currentItem['type']);
-                                  final requestedBase = currentQuantity / currentFactor;
+                                  final currentName = currentItem['name']
+                                      .toString();
+                                  final currentType = normalizeType(
+                                    currentItem['type'],
+                                  );
+                                  final requestedBase =
+                                      currentQuantity / currentFactor;
                                   final alreadyAdded = lines
                                       .where(
                                         (line) =>
                                             line['name'] == currentName &&
-                                            normalizeType(line['type']) == currentType,
+                                            normalizeType(line['type']) ==
+                                                currentType,
                                       )
                                       .fold<double>(
                                         0,
                                         (sum, line) =>
-                                            sum + n(line['baseQuantity'] ?? line['quantity']),
+                                            sum +
+                                            n(
+                                              line['baseQuantity'] ??
+                                                  line['quantity'],
+                                            ),
                                       );
                                   final available =
-                                      stock(currentName, currentType) - alreadyAdded;
+                                      stock(currentName, currentType) -
+                                      alreadyAdded;
                                   if (requestedBase > available + 0.0000001) {
                                     msg(
                                       'الكمية المطلوبة من $currentName غير متوفرة. '
@@ -5090,10 +5106,12 @@ class _HomePageState extends State<HomePage> {
                                   'name': currentItem['name'],
                                   'type': normalizeType(currentItem['type']),
                                   'unit': currentUnit,
-                                  'baseUnit': currentItem['unit'] ?? defaultUnit,
+                                  'baseUnit':
+                                      currentItem['unit'] ?? defaultUnit,
                                   'unitFactor': currentFactor,
                                   'quantity': currentQuantity,
-                                  'baseQuantity': currentQuantity / currentFactor,
+                                  'baseQuantity':
+                                      currentQuantity / currentFactor,
                                   'price': currentPrice,
                                   'total': currentQuantity * currentPrice,
                                 });
@@ -5109,8 +5127,9 @@ class _HomePageState extends State<HomePage> {
                                 selectedUnit =
                                     nextItem['unit']?.toString() ?? defaultUnit;
                                 quantityController.text = '1';
-                                priceController.text =
-                                    nextPrice == 0 ? '' : nextPrice.toString();
+                                priceController.text = nextPrice == 0
+                                    ? ''
+                                    : nextPrice.toString();
                               });
                               processingBarcode = false;
                             },
@@ -5176,12 +5195,13 @@ class _HomePageState extends State<HomePage> {
                                         onTap: pickInvoiceItem,
                                         borderRadius: BorderRadius.circular(10),
                                         child: InputDecorator(
-                                          decoration: fieldDecoration('').copyWith(
-                                            suffixIcon: const Icon(
-                                              Icons.search,
-                                              color: Color(0xFFB89550),
-                                            ),
-                                          ),
+                                          decoration: fieldDecoration('')
+                                              .copyWith(
+                                                suffixIcon: const Icon(
+                                                  Icons.search,
+                                                  color: Color(0xFFB89550),
+                                                ),
+                                              ),
                                           child: Text(
                                             selectedChoice ??
                                                 'اضغط للبحث واختيار الصنف',
