@@ -217,6 +217,9 @@ class BluetoothSyncService {
     );
   }
 
+  /// Returns the remote Bluetooth address bound to this live connection.
+  String? addressFor(String connectionId) => _connections[connectionId]?.address;
+
   Future<void> send(String connectionId, Map<String, dynamic> message) async {
     final connection = _connections[connectionId];
     if (connection == null || !connection.isConnected) {
