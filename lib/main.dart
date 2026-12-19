@@ -673,7 +673,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
 }
 
 class UserManagementDialog extends StatefulWidget {
-  const UserManagementDialog({super.key});
+  const UserManagementDialog({super.key, required this.onLinkNewDevice});
+  final Future<void> Function(String username) onLinkNewDevice;
   @override
   State<UserManagementDialog> createState() => _UserManagementDialogState();
 }
@@ -776,6 +777,7 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
           subtitle: Text('${u['role'] == 'manager' ? 'مدير' : 'موظف'} • ${u['active'] == false ? 'معطّل' : 'نشط'}'),
           trailing: u['role'] == 'manager' ? null : Wrap(children: [
             IconButton(tooltip: 'الصلاحيات', icon: const Icon(Icons.tune), onPressed: () => _editPermissions(i)),
+            IconButton(tooltip: 'ربط جهاز جديد', icon: const Icon(Icons.bluetooth_searching), onPressed: u['active'] == false ? null : () => widget.onLinkNewDevice(u['username'].toString())),
             IconButton(tooltip: u['active'] == false ? 'تفعيل الحساب' : 'تعطيل الحساب', icon: Icon(u['active'] == false ? Icons.person_off : Icons.person), onPressed: () => _toggleActive(i)),
           ]),
         );
@@ -933,6 +935,8 @@ class _HomePageState extends State<HomePage> {
   final Map<String, Future<void>> _syncMessageChains = {};
   Timer? _syncRetryTimer;
   final Map<String, String> _authorizedSyncConnections = {};
+  final Map<String, String> _pendingPairingCodes = {};
+  final Map<String, Completer<bool>> _pairingResponses = {};
   final Map<String, Map<String, List<Map<String, dynamic>>>> _incomingSnapshots = {};
   final Map<String, String> _incomingSnapshotDigests = {};
   final Map<String, List<String>> _incomingSnapshotCoveredOperations = {};
@@ -1136,6 +1140,20 @@ class _HomePageState extends State<HomePage> {
     _bluetoothEventsSubscription?.cancel();
     _bluetoothSync.dispose();
     super.dispose();
+  }
+
+  Future<void> _prepareEmployeeDeviceReplacement(String username) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_syncPreferenceKey('pending_device_replacement_username'), username.trim().toLowerCase());
+    try {
+      await _bluetoothSync.startListening();
+      await _bluetoothSync.makeDiscoverable();
+      await prefs.setBool(_syncPreferenceKey('manager_server_enabled'), true);
+      msg('جهاز المدير جاهز. اطلب من الموظف الاتصال عبر البلوتوث وإدخال رمز التحقق.');
+    } catch (error) {
+      await prefs.remove(_syncPreferenceKey('pending_device_replacement_username'));
+      msg('تعذر تجهيز ربط الجهاز الجديد: $error');
+    }
   }
 
   Future<void> _restoreManagerBluetoothServer() async {
@@ -1660,14 +1678,19 @@ class _HomePageState extends State<HomePage> {
       .where((e)=>e.isNotEmpty).toList();
     final index=accounts.indexWhere((e)=>e['username']?.toString().trim().toLowerCase()==username);
     final existing=index>=0?accounts[index]:<String,dynamic>{};
-    final enrolling=linked.isEmpty&&employeeWorkspace.isEmpty&&accountId.isNotEmpty&&hello['snapshotComplete']!=true;
+    final replacementKey = _syncPreferenceKey('pending_device_replacement_username');
+    final pendingReplacement = prefs.getString(replacementKey)?.trim().toLowerCase() ?? '';
+    final replacingDevice = pendingReplacement.isNotEmpty && pendingReplacement == username &&
+        existing.isNotEmpty && existing['role']?.toString() == 'employee' &&
+        existing['managerUsername']?.toString().trim().toLowerCase() == managerUsername;
+    final enrolling=linked.isEmpty&&employeeWorkspace.isEmpty&&accountId.isNotEmpty&&hello['snapshotComplete']!=true&&existing.isEmpty;
     if(existing.isNotEmpty&&(existing['role']?.toString()!='employee'||
       (existing['managerUsername']?.toString().trim().isNotEmpty==true&&existing['managerUsername'].toString().trim().toLowerCase()!=managerUsername)||
-      (existing['accountId']?.toString().isNotEmpty==true&&existing['accountId'].toString()!=accountId))){
+      (existing['accountId']?.toString().isNotEmpty==true&&existing['accountId'].toString()!=accountId&&!replacingDevice))){
       await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':false,'reason':'employeeAccountAlreadyUsed'});
       msg('تم رفض الطلب: الحساب موجود مسبقاً أو مرتبط بشركة أخرى.');return;
     }
-    if(!enrolling&&(linked!=managerUsername||employeeWorkspace!=workspace||existing.isEmpty||existing['active']==false)){
+    if(!enrolling&&!replacingDevice&&(linked!=managerUsername||employeeWorkspace!=workspace||existing.isEmpty||existing['active']==false)){
       await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':false,'reason':'managerAccountMismatch'});
       msg('تم رفض الربط: حساب الموظف غير مرتبط بهذه الشركة أو أنه معطّل.');return;
     }
@@ -1700,24 +1723,71 @@ class _HomePageState extends State<HomePage> {
       }
       if(trusted.contains(remoteId)) return;
     }
-    if(_approvalDialogsOpen.contains(remoteId)||!mounted)return;
+    if (_approvalDialogsOpen.contains(remoteId) || !mounted) return;
     _approvalDialogsOpen.add(remoteId);
-    final approve=await showDialog<bool>(context:context,barrierDismissible:false,builder:(ctx)=>AlertDialog(
-      title:Text(enrolling?'طلب انضمام موظف جديد':'طلب ربط جهاز موظف'),
-      content:Text('الموظف: $username\nمعرّف الحساب: ${accountId.isEmpty?'حساب معتمد مسبقاً':accountId}\nمعرّف الجهاز: $remoteId\n\n'
-        '${enrolling?'هل توافق على إضافة هذا الحساب إلى شركتك ومنحه صلاحية الوصول إلى بيانات النشاط؟':'هل تسمح لهذا الجهاز بالوصول إلى حساب الموظف ومزامنة البيانات؟'}'),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('رفض')),
-        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('موافقة واعتماد'))]));
+    final random = math.Random.secure();
+    final verificationCode = (100000 + random.nextInt(900000)).toString();
+    final response = Completer<bool>();
+    _pendingPairingCodes[connectionId] = verificationCode;
+    _pairingResponses[connectionId] = response;
+    await _bluetoothSync.send(connectionId, {
+      'type': 'verificationChallenge', 'protocol': 1,
+      'purpose': enrolling ? 'newEmployee' : 'replaceDevice',
+    });
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(enrolling ? 'رمز اعتماد موظف جديد' : 'رمز ربط جهاز جديد'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('الموظف: $username'),
+          const SizedBox(height: 12),
+          SelectableText(verificationCode, textDirection: TextDirection.ltr,
+            style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, letterSpacing: 5)),
+          const SizedBox(height: 8),
+          const Text('أعطِ هذا الرمز للموظف ليُدخله على جهازه. لن يتم الاعتماد إلا بعد إدخاله بشكل صحيح.'),
+          const SizedBox(height: 8),
+          const Text('الرمز صالح لهذه المحاولة فقط.', style: TextStyle(color: Colors.orange)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء الطلب')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('انتظار إدخال الرمز')),
+        ],
+      ),
+    );
+    bool codeValid = false;
+    if (confirmed == true) {
+      try {
+        codeValid = await response.future.timeout(const Duration(minutes: 2), onTimeout: () => false);
+      } catch (_) { codeValid = false; }
+    }
+    _pendingPairingCodes.remove(connectionId);
+    _pairingResponses.remove(connectionId);
     _approvalDialogsOpen.remove(remoteId);
-    if(approve!=true){await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':false});return;}
+    if (confirmed != true || !codeValid) {
+      await _bluetoothSync.send(connectionId, {'type':'authorization','protocol':1,'approved':false,'reason':'verificationFailed'});
+      msg(codeValid ? 'تم إلغاء طلب الربط.' : 'فشل التحقق من الرمز أو انتهت صلاحيته.');
+      return;
+    }
     if(existing.isEmpty){
-      accounts.add({'username':username,'role':'employee','active':true,'accountId':accountId,'managerUsername':managerUsername,
+      accounts.add({'username':username,'role':'employee','active':true,'accountId':accountId,'deviceId':remoteId,'managerUsername':managerUsername,
         'workspaceId':workspace,'permissions':[..._defaultEmployeePages],'createdAt':DateTime.now().toUtc().toIso8601String()});
     }else{
       existing['managerUsername']=managerUsername;existing['workspaceId']=workspace;existing['active']=true;
       if(accountId.isNotEmpty)existing['accountId']=accountId;
+      if (replacingDevice) {
+        final oldDeviceId = existing['deviceId']?.toString() ?? '';
+        if (oldDeviceId.isNotEmpty && oldDeviceId != remoteId) {
+          final oldTrusted = prefs.getStringList(trustedKey) ?? <String>[];
+          oldTrusted.remove(oldDeviceId);
+          await prefs.setStringList(trustedKey, oldTrusted);
+          await secureStorage.delete(key: 'bluetooth_trusted_device_${Uri.encodeComponent(managerUsername)}_$oldDeviceId');
+        }
+      }
+      existing['deviceId'] = remoteId;
     }
     await prefs.setStringList(_accountsStorageKey,accounts.map(jsonEncode).toList());
+    if (replacingDevice) await prefs.remove(replacementKey);
     final latest=prefs.getStringList(trustedKey)??<String>[];if(!latest.contains(remoteId))latest.add(remoteId);
     await prefs.setStringList(trustedKey,latest);
     final random=math.Random.secure();
@@ -1857,6 +1927,40 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final type = message['type']?.toString();
+    if (type == 'verificationResponse' && authenticatedRole.value == 'manager') {
+      final supplied = message['code']?.toString().trim() ?? '';
+      final expected = _pendingPairingCodes[connectionId];
+      final completer = _pairingResponses[connectionId];
+      if (expected != null && completer != null && !completer.isCompleted) {
+        completer.complete(supplied == expected);
+      }
+      return;
+    }
+    if (type == 'verificationChallenge' && authenticatedRole.value == 'employee') {
+      final controller = TextEditingController();
+      final formKey = GlobalKey<FormState>();
+      final entered = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: const Text('تأكيد ربط الجهاز'),
+          content: Form(key: formKey, child: TextFormField(
+            controller: controller, autofocus: true, keyboardType: TextInputType.number,
+            maxLength: 6, textDirection: TextDirection.ltr,
+            decoration: const InputDecoration(labelText: 'أدخل رمز التحقق المكوّن من 6 أرقام'),
+            validator: (value) => value == null || !RegExp(r'^\\d{6}$').hasMatch(value.trim()) ? 'أدخل الرمز المكوّن من 6 أرقام' : null,
+          )),
+          actions: [
+            FilledButton(onPressed: () { if (formKey.currentState?.validate() == true) Navigator.pop(ctx, controller.text.trim()); }, child: const Text('تأكيد')),
+          ],
+        ),
+      );
+      if (entered != null) {
+        await _bluetoothSync.send(connectionId, {'type':'verificationResponse','protocol':1,'code':entered});
+      }
+      controller.dispose();
+      return;
+    }
     if (type == 'hello') {
       final remoteId = message['deviceId']?.toString() ?? '';
       if (remoteId.isEmpty || remoteId == await _syncDeviceId()) return;
@@ -9307,7 +9411,7 @@ class _HomePageState extends State<HomePage> {
           margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           child: Column(children: [
             const ListTile(leading: Icon(Icons.security), title: Text('الحماية وتسجيل الدخول'), subtitle: Text('قفل تلقائي بعد 5 دقائق من عدم الاستخدام')),
-            if (authenticatedRole.value == 'manager') ListTile(leading: const Icon(Icons.manage_accounts), title: const Text('إدارة الموظفين'), subtitle: const Text('عرض الموظفين المعتمدين وتعطيل حساباتهم أو تعديل صلاحياتهم'), onTap: () => showDialog(context: context, builder: (_) => const UserManagementDialog())),
+            if (authenticatedRole.value == 'manager') ListTile(leading: const Icon(Icons.manage_accounts), title: const Text('إدارة الموظفين'), subtitle: const Text('عرض الموظفين المعتمدين وتعطيل حساباتهم أو تعديل صلاحياتهم'), onTap: () => showDialog(context: context, builder: (_) => UserManagementDialog(onLinkNewDevice: _prepareEmployeeDeviceReplacement))),
             ListTile(leading: const Icon(Icons.lock), title: const Text('قفل التطبيق الآن'), onTap: () => authLockSignal.value++),
           ]),
         ),
