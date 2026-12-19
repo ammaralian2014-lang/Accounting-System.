@@ -4553,7 +4553,9 @@ class _HomePageState extends State<HomePage> {
     String? latchedInvoiceBarcode;
     Timer? invoiceBarcodeRearmTimer;
     final invoiceScannerController = MobileScannerController(
-      detectionSpeed: DetectionSpeed.noDuplicates,
+      // نعتمد الحماية الزمنية أدناه بدلاً من noDuplicates حتى يمكن
+      // إعادة مسح الصنف نفسه بعد إبعاده عن الكاميرا ثم إظهاره مجدداً.
+      detectionSpeed: DetectionSpeed.normal,
     );
     bool paidTouched = false;
     final lines = <Map<String, dynamic>>[];
