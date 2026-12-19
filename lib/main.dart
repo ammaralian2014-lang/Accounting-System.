@@ -4987,6 +4987,7 @@ class _HomePageState extends State<HomePage> {
 
           void showBarcodeSuccess() {
             SystemSound.play(SystemSoundType.alert);
+            HapticFeedback.lightImpact();
             refresh(() => scanSuccessFlash = true);
             Future.delayed(const Duration(milliseconds: 420), () {
               if (context.mounted && scannerActive) {
@@ -9602,7 +9603,7 @@ class _HomePageState extends State<HomePage> {
         : <String, dynamic>{};
     final invoiceHeaderText = invoiceTokenText(
       (invoiceHeader['content'] ??
-              '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}\nالسجل التجاري: {السجل التجاري}\nالرقم الضريبي: {الرقم الضريبي}\n{بيانات أخرى}')
+              '{اسم النشاط التجاري}\nالعنوان: {العنوان}\nالهاتف: {الهاتف}\nالسجل التجاري: {السجل التجاري}\nالرقم الضريبي: {الرقم الضريبي}\n{بيانات أخرى}')
           .toString(),
     ).split('\n').where((line) => line.trim().isNotEmpty).join('\n');
     final invoiceHeaderSize = a4Pdf
@@ -9766,7 +9767,7 @@ class _HomePageState extends State<HomePage> {
                                     'الوحدة',
                                     'الكمية',
                                     'الصنف',
-                                    'مسلسل',
+                                    'م',
                                   ]
                                   .map(
                                     (label) => pw.Padding(
@@ -12162,7 +12163,12 @@ class _HomePageState extends State<HomePage> {
       String? invoiceKey,
       Map<String, dynamic>? invoice,
     }) {
-      final date = rowDate(row);
+      final date = parseDate(
+        row['createdAt'] ??
+            row['created_at'] ??
+            row['timestamp'] ??
+            row['date'],
+      );
       if (date == null || (incoming <= 0 && outgoing <= 0)) return;
       events.add({
         'date': date,
@@ -12255,6 +12261,7 @@ class _HomePageState extends State<HomePage> {
         );
       }
     }
+    // Display the cash ledger in chronological order: oldest first.
     events.sort(
       (a, b) => (a['date'] as DateTime).compareTo(b['date'] as DateTime),
     );
@@ -16028,7 +16035,7 @@ class _HomePageState extends State<HomePage> {
     final headerController = TextEditingController(
       text:
           (header['content'] ??
-                  '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}\nالسجل التجاري: {السجل التجاري}\nالرقم الضريبي: {الرقم الضريبي}\n{بيانات أخرى}')
+                  '{اسم النشاط التجاري}\nالعنوان: {العنوان}\nالهاتف: {الهاتف}\nالسجل التجاري: {السجل التجاري}\nالرقم الضريبي: {الرقم الضريبي}\n{بيانات أخرى}')
               .toString(),
     );
     final footerController = TextEditingController(
