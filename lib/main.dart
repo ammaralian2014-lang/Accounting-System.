@@ -1608,7 +1608,7 @@ class _HomePageState extends State<HomePage> {
     if (trusted.contains(remoteId)) {
       if (storedToken != null && storedToken.isNotEmpty && storedToken == hello['pairingToken']) {
         _authorizedSyncConnections[connectionId] = remoteId;
-        await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': storedToken, 'forceSnapshot': false, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString()});
+        await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': storedToken, 'forceSnapshot': false, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString(), 'managerUsername': authenticatedUsername.value});
         if (hello['snapshotComplete'] == true) await _sendPendingSyncOperations(connectionId);
       } else {
         await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'invalidDeviceToken'});
@@ -1639,7 +1639,7 @@ class _HomePageState extends State<HomePage> {
       final token = base64Url.encode(List<int>.generate(32, (_) => random.nextInt(256))).replaceAll('=', '');
       await secureStorage.write(key: 'bluetooth_trusted_device_${Uri.encodeComponent(authenticatedUsername.value.trim().toLowerCase())}_$remoteId', value: token);
       _authorizedSyncConnections[connectionId] = remoteId;
-      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': token, 'forceSnapshot': true, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString()});
+      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': token, 'forceSnapshot': true, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString(), 'managerUsername': authenticatedUsername.value});
       msg('تم اعتماد الجهاز وربطه.');
     } else {
       await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false});
@@ -1781,6 +1781,14 @@ class _HomePageState extends State<HomePage> {
     }
     if (type == 'authorization') {
       if (message['approved'] == true && (message['pairingToken']?.toString().isNotEmpty ?? false)) {
+        final account = await _currentLoginAccount();
+        final expectedManager = account['managerUsername']?.toString().trim().toLowerCase() ?? '';
+        final respondingManager = message['managerUsername']?.toString().trim().toLowerCase() ?? '';
+        if (expectedManager.isEmpty || respondingManager != expectedManager) {
+          await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'managerAccountMismatch'});
+          msg('تم رفض الاتصال: الجهاز المتصل ليس جهاز المدير المرتبط بهذا الحساب.');
+          return;
+        }
         const secureStorage = FlutterSecureStorage();
         await secureStorage.write(key: _syncPairingTokenKey(), value: message['pairingToken'].toString());
         _authorizedSyncConnections[connectionId] = 'manager';
