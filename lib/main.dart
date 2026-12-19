@@ -4872,7 +4872,7 @@ class _HomePageState extends State<HomePage> {
                           TextField(
                             controller: searchController,
                             autofocus: true,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               hintText: 'اكتب اسم الصنف أو امسح الباركود...',
                               prefixIcon: Icon(Icons.search),
                               suffixIcon: IconButton(
