@@ -1612,7 +1612,7 @@ class _HomePageState extends State<HomePage> {
     if (trusted.contains(remoteId)) {
       if (storedToken != null && storedToken.isNotEmpty && storedToken == hello['pairingToken']) {
         _authorizedSyncConnections[connectionId] = remoteId;
-        await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': storedToken, 'forceSnapshot': false, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString(), 'managerUsername': authenticatedUsername.value});
+        await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': storedToken, 'forceSnapshot': false, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString(), 'managerUsername': authenticatedUsername.value, 'businessSettings': settings});
         if (hello['snapshotComplete'] == true) await _sendPendingSyncOperations(connectionId);
       } else {
         await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'invalidDeviceToken'});
@@ -1643,7 +1643,7 @@ class _HomePageState extends State<HomePage> {
       final token = base64Url.encode(List<int>.generate(32, (_) => random.nextInt(256))).replaceAll('=', '');
       await secureStorage.write(key: 'bluetooth_trusted_device_${Uri.encodeComponent(authenticatedUsername.value.trim().toLowerCase())}_$remoteId', value: token);
       _authorizedSyncConnections[connectionId] = remoteId;
-      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': token, 'forceSnapshot': true, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString(), 'managerUsername': authenticatedUsername.value});
+      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': token, 'forceSnapshot': true, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString(), 'managerUsername': authenticatedUsername.value, 'businessSettings': settings});
       msg('تم اعتماد الجهاز وربطه.');
     } else {
       await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false});
@@ -1800,6 +1800,15 @@ class _HomePageState extends State<HomePage> {
         await secureStorage.write(key: _syncPairingTokenKey(), value: message['pairingToken'].toString());
         _authorizedSyncConnections[connectionId] = 'manager';
         final prefs = await SharedPreferences.getInstance();
+        if (message['businessSettings'] is Map) {
+          settings = {...settings, ...Map<String, dynamic>.from(message['businessSettings'] as Map)};
+          await prefs.setString(_accountScopedStorageKey('app_settings'), jsonEncode(settings));
+          appDisplayNotifier.value = Map<String, dynamic>.from(
+            defaultDisplaySettings()..addAll(settings['displaySettings'] is Map
+                ? Map<String, dynamic>.from(settings['displaySettings'])
+                : <String, dynamic>{}),
+          );
+        }
         if (message['workspaceId'] != null) {
           final accounts = (prefs.getStringList(_accountsStorageKey) ?? <String>[])
               .map((raw) {
