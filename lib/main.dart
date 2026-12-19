@@ -9163,6 +9163,11 @@ class _HomePageState extends State<HomePage> {
     a4Pdf = selectedPaper == 'a4' || selectedPaper == 'a5';
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
     final compact = !a4Pdf && paperWidthMm == 58;
+    final rollHeightMm = 85.0 +
+        rows.fold<double>(0, (sum, row) {
+          final nameLength = (row['name'] ?? '').toString().length;
+          return sum + 12.0 + (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
+        });
     final a4FontSize =
         ((settings['invoiceA4FontSize'] as num?)?.toDouble() ?? 11.0)
             .clamp(9.0, 13.0)
@@ -9245,7 +9250,7 @@ class _HomePageState extends State<HomePage> {
             ? PdfPageFormat.a5
             : PdfPageFormat(
                 paperWidth,
-                2000 * PdfPageFormat.mm,
+                rollHeightMm * PdfPageFormat.mm,
                 marginAll: margin,
               ),
         theme: pw.ThemeData.withFont(base: font, bold: font),
@@ -9284,7 +9289,7 @@ class _HomePageState extends State<HomePage> {
                     if ((settings['storePhone'] ?? '').toString().trim().isNotEmpty)
                       pw.Center(
                         child: pw.Text(
-                          settings['storePhone'].toString(),
+                          'الهاتف: ${settings['storePhone']}',
                           style: pw.TextStyle(font: font, fontSize: smallSize),
                         ),
                       ),
@@ -9613,13 +9618,13 @@ class _HomePageState extends State<HomePage> {
         case '58':
           return PdfPageFormat(
             58 * PdfPageFormat.mm,
-            2000 * PdfPageFormat.mm,
+            (85.0 + (invoice['rows'] as List? ?? const []).length * 15.0) * PdfPageFormat.mm,
             marginAll: 4 * PdfPageFormat.mm,
           );
         default:
           return PdfPageFormat(
             80 * PdfPageFormat.mm,
-            2000 * PdfPageFormat.mm,
+            (85.0 + (invoice['rows'] as List? ?? const []).length * 15.0) * PdfPageFormat.mm,
             marginAll: 6 * PdfPageFormat.mm,
           );
       }
