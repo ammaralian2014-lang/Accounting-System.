@@ -4985,8 +4985,17 @@ class _HomePageState extends State<HomePage> {
             });
           }
 
+          Future<void> playBarcodeSuccessSound() async {
+            try {
+              await const MethodChannel('business_accounting/barcode_sound')
+                  .invokeMethod<void>('playSuccessBeep');
+            } catch (_) {
+              await SystemSound.play(SystemSoundType.alert);
+            }
+          }
+
           void showBarcodeSuccess() {
-            SystemSound.play(SystemSoundType.alert);
+            unawaited(playBarcodeSuccessSound());
             HapticFeedback.lightImpact();
             refresh(() => scanSuccessFlash = true);
             Future.delayed(const Duration(milliseconds: 420), () {
