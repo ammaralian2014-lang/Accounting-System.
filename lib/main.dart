@@ -16116,6 +16116,8 @@ class _HomePageState extends State<HomePage> {
               child: const Text('إلغاء'),
             ),
             FilledButton.icon(
+              icon: const Icon(Icons.save),
+              label: const Text('حفظ إعدادات التقارير'),
               onPressed: () async {
                 double readSize(String key, double fallback) =>
                     double.tryParse(sizeControllers[key]!.text)
@@ -16582,7 +16584,7 @@ class _HomePageState extends State<HomePage> {
                 await saveData();
                 if (dialogContext.mounted) Navigator.pop(dialogContext);
                 if (mounted) setState(() {});
-                msg('تم حفظ تنسيقات الطباعة وعبارة نهاية الفاتورة');
+                msg('تم حفظ إعدادات طباعة التقارير');
               },
             ),
           ],
@@ -16591,7 +16593,6 @@ class _HomePageState extends State<HomePage> {
     );
     headerController.dispose();
     footerController.dispose();
-    invoiceEndingController.dispose();
   }
 
   Future<void> editGeneralSettings() async {
