@@ -4547,6 +4547,9 @@ class _HomePageState extends State<HomePage> {
     bool scannerActive = false;
     int scannedBarcodeCount = 0;
     bool scanSuccessFlash = false;
+    final invoiceScannerController = MobileScannerController(
+      detectionSpeed: DetectionSpeed.noDuplicates,
+    );
     bool paidTouched = false;
     final lines = <Map<String, dynamic>>[];
     final initialRows = initialInvoice?['rows'];
@@ -4976,6 +4979,7 @@ class _HomePageState extends State<HomePage> {
           }
 
           void showBarcodeSuccess() {
+            SystemSound.play(SystemSoundType.alert);
             refresh(() => scanSuccessFlash = true);
             Future.delayed(const Duration(milliseconds: 420), () {
               if (context.mounted && scannerActive) {
@@ -5139,7 +5143,7 @@ class _HomePageState extends State<HomePage> {
                     width: 118,
                     height: 104,
                     child: MobileScanner(
-                      detectionSpeed: DetectionSpeed.noDuplicates,
+                      controller: invoiceScannerController,
                       onDetect: (capture) {
                         if (capture.barcodes.isEmpty) return;
                         final code = capture.barcodes.first.rawValue?.trim();
@@ -6137,6 +6141,7 @@ class _HomePageState extends State<HomePage> {
         },
       ),
     );
+    await invoiceScannerController.dispose();
     partyController.dispose();
     dateController.dispose();
     quantityController.dispose();
