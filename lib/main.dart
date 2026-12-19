@@ -495,7 +495,7 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const AuthGate(child: BusinessAccountingApp()));
+  runApp(MaterialApp(home: AuthGate(child: BusinessAccountingApp())));
 }
 
 class BusinessAccountingApp extends StatelessWidget {
