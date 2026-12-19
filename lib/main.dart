@@ -9440,7 +9440,9 @@ class _HomePageState extends State<HomePage> {
     String? paperSize,
   }) async {
     if (settings['invoicePrintMethod'] != 'thermal') {
-      msg('طريقة الطباعة المحددة هي عبر أندرويد. غيّر الطريقة إلى حرارية لاستخدام الطابعة المباشرة.');
+      msg(
+        'طريقة الطباعة المحددة هي عبر أندرويد. غيّر الطريقة إلى حرارية لاستخدام الطابعة المباشرة.',
+      );
       return;
     }
     final connection = settings['invoicePrinterType']?.toString() ?? 'network';
@@ -9603,109 +9605,109 @@ class _HomePageState extends State<HomePage> {
             body: SafeArea(
               bottom: true,
               child: PdfPreview(
-              key: ValueKey(selectedPaper),
-              initialPageFormat: formatFor(selectedPaper),
-              pageFormats: {
-                'A4': PdfPageFormat.a4,
-                'A5': PdfPageFormat.a5,
-                '58 mm': formatFor('58'),
-                '80 mm': formatFor('80'),
-              },
-              build: (_) =>
-                  buildSalesInvoicePdf(invoice, paperSize: selectedPaper),
-              allowPrinting: false,
-              allowSharing: true,
-              canChangeOrientation: true,
-              canChangePageFormat: true,
-              canDebug: false,
-              maxPageWidth: 620,
-              previewPageMargin: const EdgeInsets.all(14),
-              padding: const EdgeInsets.fromLTRB(12, 14, 12, 18),
-              scrollViewDecoration: const BoxDecoration(
-                color: Color(0xFFE5E5E5),
-              ),
-              pdfPreviewPageDecoration: const BoxDecoration(
-                color: Colors.white,
-                boxShadow: [
-                  BoxShadow(
-                    color: Color(0x22000000),
-                    blurRadius: 5,
-                    offset: Offset(0, 2),
+                key: ValueKey(selectedPaper),
+                initialPageFormat: formatFor(selectedPaper),
+                pageFormats: {
+                  'A4': PdfPageFormat.a4,
+                  'A5': PdfPageFormat.a5,
+                  '58 mm': formatFor('58'),
+                  '80 mm': formatFor('80'),
+                },
+                build: (_) =>
+                    buildSalesInvoicePdf(invoice, paperSize: selectedPaper),
+                allowPrinting: false,
+                allowSharing: true,
+                canChangeOrientation: true,
+                canChangePageFormat: true,
+                canDebug: false,
+                maxPageWidth: 620,
+                previewPageMargin: const EdgeInsets.all(14),
+                padding: const EdgeInsets.fromLTRB(12, 14, 12, 18),
+                scrollViewDecoration: const BoxDecoration(
+                  color: Color(0xFFE5E5E5),
+                ),
+                pdfPreviewPageDecoration: const BoxDecoration(
+                  color: Colors.white,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Color(0x22000000),
+                      blurRadius: 5,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
+                ),
+                onPageFormatChanged: (format) {
+                  final nextPaper = paperFor(format);
+                  if (nextPaper != selectedPaper) {
+                    setPreviewState(() => selectedPaper = nextPaper);
+                  }
+                },
+                pdfFileName: invoiceName,
+                actionBarTheme: const PdfActionBarTheme(
+                  backgroundColor: Color(0xFF805B08),
+                  iconColor: Colors.white,
+                  height: 64,
+                  elevation: 0,
+                  alignment: WrapAlignment.spaceAround,
+                ),
+                actions: [
+                  IconButton(
+                    tooltip: 'حفظ PDF',
+                    icon: const Icon(Icons.save_alt),
+                    onPressed: () async {
+                      try {
+                        final bytes = await buildSalesInvoicePdf(
+                          invoice,
+                          paperSize: selectedPaper,
+                        );
+                        await FilePicker.platform.saveFile(
+                          dialogTitle: 'حفظ الفاتورة PDF',
+                          fileName: invoiceName,
+                          bytes: bytes,
+                          type: FileType.custom,
+                          allowedExtensions: const ['pdf'],
+                        );
+                      } catch (error) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('تعذر حفظ PDF: $error')),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                  IconButton(
+                    tooltip: settings['invoicePrintMethod'] == 'thermal'
+                        ? 'طباعة مباشرة'
+                        : 'طباعة عبر أندرويد',
+                    icon: const Icon(Icons.print),
+                    onPressed: () async {
+                      if (settings['invoicePrintMethod'] == 'thermal') {
+                        await printSalesInvoiceDirect(
+                          invoice,
+                          paperSize: selectedPaper,
+                        );
+                        return;
+                      }
+                      try {
+                        final bytes = await buildSalesInvoicePdf(
+                          invoice,
+                          paperSize: selectedPaper,
+                        );
+                        await Printing.layoutPdf(
+                          onLayout: (_) async => bytes,
+                          name: invoiceName,
+                        );
+                      } catch (error) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('تعذرت الطباعة: $error')),
+                          );
+                        }
+                      }
+                    },
                   ),
                 ],
-              ),
-              onPageFormatChanged: (format) {
-                final nextPaper = paperFor(format);
-                if (nextPaper != selectedPaper) {
-                  setPreviewState(() => selectedPaper = nextPaper);
-                }
-              },
-              pdfFileName: invoiceName,
-              actionBarTheme: const PdfActionBarTheme(
-                backgroundColor: Color(0xFF805B08),
-                iconColor: Colors.white,
-                height: 64,
-                elevation: 0,
-                alignment: WrapAlignment.spaceAround,
-              ),
-              actions: [
-                IconButton(
-                  tooltip: 'حفظ PDF',
-                  icon: const Icon(Icons.save_alt),
-                  onPressed: () async {
-                    try {
-                      final bytes = await buildSalesInvoicePdf(
-                        invoice,
-                        paperSize: selectedPaper,
-                      );
-                      await FilePicker.platform.saveFile(
-                        dialogTitle: 'حفظ الفاتورة PDF',
-                        fileName: invoiceName,
-                        bytes: bytes,
-                        type: FileType.custom,
-                        allowedExtensions: const ['pdf'],
-                      );
-                    } catch (error) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('تعذر حفظ PDF: $error')),
-                        );
-                      }
-                    }
-                  },
-                ),
-                IconButton(
-                  tooltip: settings['invoicePrintMethod'] == 'thermal'
-                      ? 'طباعة مباشرة'
-                      : 'طباعة عبر أندرويد',
-                  icon: const Icon(Icons.print),
-                  onPressed: () async {
-                    if (settings['invoicePrintMethod'] == 'thermal') {
-                      await printSalesInvoiceDirect(
-                        invoice,
-                        paperSize: selectedPaper,
-                      );
-                      return;
-                    }
-                    try {
-                      final bytes = await buildSalesInvoicePdf(
-                        invoice,
-                        paperSize: selectedPaper,
-                      );
-                      await Printing.layoutPdf(
-                        onLayout: (_) async => bytes,
-                        name: invoiceName,
-                      );
-                    } catch (error) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('تعذرت الطباعة: $error')),
-                        );
-                      }
-                    }
-                  },
-                ),
-              ],
               ),
             ),
           ),
