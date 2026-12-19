@@ -15,6 +15,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:thermal_printer_plus/thermal_printer.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:thermal_printer_plus/esc_pos_utils_platform/esc_pos_utils_platform.dart';
 import 'printer_connection_settings_page.dart';
 import 'bluetooth_sync_service.dart';
@@ -3903,6 +3904,36 @@ class _HomePageState extends State<HomePage> {
 
   // ---------------- النماذج العامة ----------------
 
+  Future<String?> scanBarcode() async {
+    return showDialog<String>(
+      context: context,
+      builder: (scannerContext) => AlertDialog(
+        title: const Text('مسح الباركود'),
+        content: SizedBox(
+          width: 360,
+          height: 320,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: MobileScanner(
+              onDetect: (capture) {
+                if (capture.barcodes.isEmpty) return;
+                final value = capture.barcodes.first.rawValue?.trim();
+                if (value == null || value.isEmpty) return;
+                Navigator.of(scannerContext).pop(value);
+              },
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(scannerContext),
+            child: const Text('إلغاء'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<Map<String, String>?> form({
     required String title,
     required List<FormInput> fields,
@@ -4091,12 +4122,25 @@ class _HomePageState extends State<HomePage> {
                                   decimal: true,
                                 )
                               : TextInputType.text,
-                          decoration: const InputDecoration(
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(
+                          decoration: InputDecoration(
+                            border: const OutlineInputBorder(),
+                            contentPadding: const EdgeInsets.symmetric(
                               horizontal: 12,
                               vertical: 12,
                             ),
+                            suffixIcon: field.isBarcode
+                                ? IconButton(
+                                    tooltip: 'مسح الباركود بالكاميرا',
+                                    icon: const Icon(Icons.qr_code_scanner),
+                                    onPressed: () async {
+                                      final code = await scanBarcode();
+                                      if (code == null) return;
+                                      controllers[field.key]!.text = code;
+                                      values[field.key] = code;
+                                      refresh(() {});
+                                    },
+                                  )
+                                : null,
                           ),
                           onChanged: (v) => values[field.key] = v,
                         ),
@@ -4252,6 +4296,17 @@ class _HomePageState extends State<HomePage> {
       if (entry['name'] == unit) return n(entry['factor']);
     }
     return 1;
+  }
+
+  Map<String, dynamic>? findItemByBarcode(String barcode) {
+    final normalized = barcode.trim();
+    if (normalized.isEmpty) return null;
+    for (final item in data['items']!.reversed) {
+      if ((item['barcode'] ?? '').toString().trim() == normalized) {
+        return item;
+      }
+    }
+    return null;
   }
 
   Map<String, dynamic>? findItem(String name, String type) {
@@ -4820,6 +4875,28 @@ class _HomePageState extends State<HomePage> {
                             decoration: const InputDecoration(
                               hintText: 'اكتب اسم الصنف...',
                               prefixIcon: Icon(Icons.search),
+                              suffixIcon: IconButton(
+                                tooltip: 'مسح باركود بالكاميرا',
+                                icon: const Icon(Icons.qr_code_scanner),
+                                onPressed: () async {
+                                  final code = await scanBarcode();
+                                  if (code == null) return;
+                                  final matchedItem = findItemByBarcode(code);
+                                  if (matchedItem != null) {
+                                    final choice = invoiceChoice(matchedItem);
+                                    if (items.any((entry) =>
+                                        invoiceChoice(entry) == choice)) {
+                                      Navigator.pop(pickerContext, choice);
+                                      return;
+                                    }
+                                  }
+                                  searchController.text = code;
+                                  updatePicker(() {});
+                                  if (matchedItem == null) {
+                                    msg('لا يوجد صنف مسجل بهذا الباركود');
+                                  }
+                                },
+                              ),
                               border: OutlineInputBorder(),
                             ),
                             onChanged: (_) => updatePicker(() {}),
@@ -7822,6 +7899,7 @@ class _HomePageState extends State<HomePage> {
       title: 'إضافة صنف',
       fields: [
         FormInput('name', 'اسم الصنف'),
+        FormInput('barcode', 'الباركود', required: false, isBarcode: true),
         FormInput('type', 'التصنيف', options: types, initial: 'عام'),
         FormInput(
           'unit',
@@ -7850,6 +7928,13 @@ class _HomePageState extends State<HomePage> {
       msg('الحد الأدنى للمخزون لا يمكن أن يكون سالباً');
       return;
     }
+    final barcode = (v['barcode'] ?? '').trim();
+    if (barcode.isNotEmpty &&
+        data['items']!.any((e) =>
+            (e['barcode'] ?? '').toString().trim() == barcode)) {
+      msg('هذا الباركود مرتبط بصنف آخر');
+      return;
+    }
 
     final extraUnits = <Map<String, dynamic>>[];
     final rawUnits = (v['extraUnits'] ?? '').trim();
@@ -7865,6 +7950,7 @@ class _HomePageState extends State<HomePage> {
     }
     await addRecord('items', {
       ...v,
+      'barcode': barcode,
       'units': extraUnits,
       'purchasePrice': n(v['purchasePrice']),
       'salePrice': n(v['salePrice']),
@@ -7897,6 +7983,13 @@ class _HomePageState extends State<HomePage> {
       title: 'تعديل بيانات الصنف',
       fields: [
         FormInput('name', 'اسم الصنف', initial: oldName),
+        FormInput(
+          'barcode',
+          'الباركود',
+          initial: item['barcode']?.toString() ?? '',
+          required: false,
+          isBarcode: true,
+        ),
         FormInput('type', 'التصنيف', options: itemTypes, initial: oldType),
         FormInput(
           'unit',
@@ -7936,6 +8029,14 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final newName = (v['name'] ?? '').trim();
+    final newBarcode = (v['barcode'] ?? '').trim();
+    if (newBarcode.isNotEmpty &&
+        data['items']!.any((e) =>
+            !identical(e, item) &&
+            (e['barcode'] ?? '').toString().trim() == newBarcode)) {
+      msg('هذا الباركود مرتبط بصنف آخر');
+      return;
+    }
     if (newName.isEmpty) {
       msg('أدخل اسم الصنف');
       return;
@@ -8001,6 +8102,7 @@ class _HomePageState extends State<HomePage> {
     };
     setState(() {
       item['name'] = newName;
+      item['barcode'] = newBarcode;
       item['type'] = newType;
       item['unit'] = v['unit'];
       item['units'] = parsedUnits;
@@ -17647,6 +17749,7 @@ class _CustomRangeReportState extends State<CustomRangeReport> {
 
 class FormInput {
   final String key;
+  final bool isBarcode;
   final String label;
   final bool numeric;
   final String? initial;
@@ -17661,6 +17764,7 @@ class FormInput {
     this.key,
     this.label, {
     this.numeric = false,
+    this.isBarcode = false,
     this.initial,
     this.options,
     this.required = true,
