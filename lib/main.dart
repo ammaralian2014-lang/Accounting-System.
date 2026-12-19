@@ -9612,6 +9612,7 @@ class _HomePageState extends State<HomePage> {
       PdfColors.grey700,
     );
     final invoiceHeaderBold = invoiceHeader['bold'] == true;
+    final invoiceHeaderLineSpacing = ((invoiceHeader['lineSpacing'] as num?)?.toDouble() ?? 2.0).clamp(0.0, 10.0).toDouble();
     final ending = settings['invoicePrintEnding'] is Map
         ? Map<String, dynamic>.from(settings['invoicePrintEnding'] as Map)
         : <String, dynamic>{};
@@ -9668,25 +9669,32 @@ class _HomePageState extends State<HomePage> {
                             .asMap()
                             .entries
                             .map(
-                              (entry) => pw.SizedBox(
-                                width: a4Pdf ? 420 : paperWidth - (margin * 2),
-                                child: pw.Text(
-                                  entry.value,
-                                textAlign: invoiceHeaderAlignment == 'يمين'
-                                    ? pw.TextAlign.right
-                                    : invoiceHeaderAlignment == 'يسار'
-                                    ? pw.TextAlign.left
-                                    : pw.TextAlign.center,
-                                style: pw.TextStyle(
-                                  font: font,
-                                  fontSize: entry.key == 0
-                                      ? storeTitleSize
-                                      : invoiceHeaderSize,
-                                  fontWeight: invoiceHeaderBold || entry.key == 0
-                                      ? pw.FontWeight.bold
-                                      : pw.FontWeight.normal,
-                                  color: invoiceHeaderColor,
+                              (entry) => pw.Padding(
+                                padding: pw.EdgeInsets.only(
+                                  bottom: entry.key == invoiceHeaderText.split('\\n').length - 1
+                                      ? 0
+                                      : invoiceHeaderLineSpacing,
                                 ),
+                                child: pw.SizedBox(
+                                  width: a4Pdf ? 420 : paperWidth - (margin * 2),
+                                  child: pw.Text(
+                                    entry.value,
+                                    textAlign: invoiceHeaderAlignment == 'يمين'
+                                        ? pw.TextAlign.right
+                                        : invoiceHeaderAlignment == 'يسار'
+                                        ? pw.TextAlign.left
+                                        : pw.TextAlign.center,
+                                    style: pw.TextStyle(
+                                      font: font,
+                                      fontSize: entry.key == 0
+                                          ? storeTitleSize
+                                          : invoiceHeaderSize,
+                                      fontWeight: invoiceHeaderBold || entry.key == 0
+                                          ? pw.FontWeight.bold
+                                          : pw.FontWeight.normal,
+                                      color: invoiceHeaderColor,
+                                    ),
+                                  ),
                                 ),
                               ),
                             )
@@ -16056,6 +16064,7 @@ class _HomePageState extends State<HomePage> {
     var footerAlignment = (footer['alignment'] ?? 'وسط').toString();
     var headerColor = (header['color'] ?? '#666666').toString();
     var headerBold = header['bold'] == true;
+    var headerLineSpacing = (header['lineSpacing'] as num?)?.toDouble() ?? 2.0;
     var bodyColor = (body['color'] ?? '#222222').toString();
     var bodyBold = body['bold'] == true;
     var footerColor = (footer['color'] ?? '#222222').toString();
@@ -16130,6 +16139,21 @@ class _HomePageState extends State<HomePage> {
                     value: headerBold,
                     onChanged: (v) => refresh(() => headerBold = v),
                   ),
+                  Row(
+                    children: [
+                      const Text('تباعد أسطر رأس الفاتورة'),
+                      const Spacer(),
+                      Text(headerLineSpacing.toStringAsFixed(1)),
+                    ],
+                  ),
+                  Slider(
+                    value: headerLineSpacing.clamp(0.0, 10.0).toDouble(),
+                    min: 0,
+                    max: 10,
+                    divisions: 20,
+                    label: headerLineSpacing.toStringAsFixed(1),
+                    onChanged: (v) => refresh(() => headerLineSpacing = v),
+                  ),
                   const Divider(height: 28),
                   const Text('محتوى الفاتورة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   const SizedBox(height: 8),
@@ -16169,10 +16193,31 @@ class _HomePageState extends State<HomePage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(
-                            previewInvoiceText(headerController.text),
-                            textAlign: previewAlignment(headerAlignment),
-                            style: TextStyle(color: previewColor(headerColor), fontSize: 12, height: 1.45, fontWeight: headerBold ? FontWeight.bold : FontWeight.normal),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: previewInvoiceText(headerController.text)
+                                .split('\\n')
+                                .where((line) => line.trim().isNotEmpty)
+                                .toList()
+                                .asMap()
+                                .entries
+                                .map((entry) => Padding(
+                                      padding: EdgeInsets.only(
+                                        bottom: entry.key == previewInvoiceText(headerController.text).split('\\n').where((line) => line.trim().isNotEmpty).length - 1
+                                            ? 0
+                                            : headerLineSpacing,
+                                      ),
+                                      child: Text(
+                                        entry.value,
+                                        textAlign: previewAlignment(headerAlignment),
+                                        style: TextStyle(
+                                          color: previewColor(headerColor),
+                                          fontSize: 12,
+                                          fontWeight: headerBold ? FontWeight.bold : FontWeight.normal,
+                                        ),
+                                      ),
+                                    ))
+                                .toList(),
                           ),
                           const Divider(color: Colors.black45),
                           Text('رقم الفاتورة: ١٢٣٤', textAlign: TextAlign.right,
@@ -16221,7 +16266,7 @@ class _HomePageState extends State<HomePage> {
               icon: const Icon(Icons.save),
               label: const Text('حفظ إعدادات الفواتير'),
               onPressed: () async {
-                settings['invoicePrintHeader'] = {'content': headerController.text, 'alignment': headerAlignment, 'color': headerColor, 'bold': headerBold};
+                settings['invoicePrintHeader'] = {'content': headerController.text, 'alignment': headerAlignment, 'color': headerColor, 'bold': headerBold, 'lineSpacing': headerLineSpacing};
                 settings['invoicePrintEnding'] = {'content': footerController.text, 'fontSize': 10.0, 'alignment': footerAlignment, 'color': footerColor};
                 settings['invoiceFontSizes'] = {...fontValues, 'footer': 10.0};
                 settings['invoicePrintBody'] = {'color': bodyColor, 'bold': bodyBold};
