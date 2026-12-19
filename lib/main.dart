@@ -9269,23 +9269,39 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                     ),
-                    if ((settings['storePhone'] ?? '')
-                        .toString()
-                        .trim()
-                        .isNotEmpty)
+                    if ((settings['storeAddress'] ?? '').toString().trim().isNotEmpty)
                       pw.Center(
                         child: pw.Text(
-                          'الهاتف: ${settings['storePhone']}',
+                          settings['storeAddress'].toString(),
+                          textAlign: pw.TextAlign.center,
                           style: pw.TextStyle(font: font, fontSize: smallSize),
                         ),
                       ),
-                    if ((settings['storeAddress'] ?? '')
-                        .toString()
-                        .trim()
-                        .isNotEmpty)
+                    if ((settings['storePhone'] ?? '').toString().trim().isNotEmpty)
                       pw.Center(
                         child: pw.Text(
-                          'العنوان: ${settings['storeAddress']}',
+                          settings['storePhone'].toString(),
+                          style: pw.TextStyle(font: font, fontSize: smallSize),
+                        ),
+                      ),
+                    if ((settings['storeCommercialRegister'] ?? '').toString().trim().isNotEmpty)
+                      pw.Center(
+                        child: pw.Text(
+                          'السجل التجاري: ${settings['storeCommercialRegister']}',
+                          style: pw.TextStyle(font: font, fontSize: smallSize),
+                        ),
+                      ),
+                    if ((settings['storeTaxNumber'] ?? '').toString().trim().isNotEmpty)
+                      pw.Center(
+                        child: pw.Text(
+                          'الرقم الضريبي: ${settings['storeTaxNumber']}',
+                          style: pw.TextStyle(font: font, fontSize: smallSize),
+                        ),
+                      ),
+                    if ((settings['storeOtherDetails'] ?? '').toString().trim().isNotEmpty)
+                      pw.Center(
+                        child: pw.Text(
+                          settings['storeOtherDetails'].toString(),
                           textAlign: pw.TextAlign.center,
                           style: pw.TextStyle(font: font, fontSize: smallSize),
                         ),
