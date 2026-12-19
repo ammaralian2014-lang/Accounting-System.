@@ -433,6 +433,40 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _touch();
   }
 
+  Future<void> _showCreateAccountOptionsDialog() async {
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('اختر نوع الحساب'),
+          content: const Text('ما نوع الحساب الذي تريد إنشاءه؟'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 'manager'),
+              child: const Text('مدير'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 'employee'),
+              child: const Text('موظف'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted || selected == null) return;
+    if (selected == 'manager') {
+      await _showCreateManagerAccountDialog();
+    } else if (selected == 'employee') {
+      await _showCreateEmployeeAccountDialog();
+    }
+  }
+
   Future<void> _showCreateEmployeeAccountDialog() async {
     final u = TextEditingController(),
         p = TextEditingController(),
@@ -1027,7 +1061,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                         ),
                         const SizedBox(height: 8),
                         TextButton(
-                          onPressed: () => _showCreateEmployeeAccountDialog(),
+                          onPressed: _showCreateAccountOptionsDialog,
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 8,
@@ -1038,24 +1072,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                             visualDensity: VisualDensity.compact,
                           ),
                           child: const Text(
-                            'إنشاء حساب موظف',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        TextButton(
-                          onPressed: () => _showCreateManagerAccountDialog(),
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          child: const Text(
-                            'إنشاء حساب مدير جديد',
+                            'إنشاء حساب',
                             style: TextStyle(fontSize: 12),
                           ),
                         ),
