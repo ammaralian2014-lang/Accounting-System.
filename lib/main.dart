@@ -10484,7 +10484,7 @@ class _HomePageState extends State<HomePage> {
       );
       return;
     }
-    if (oldDebt != null && alreadyPaid > total + 0.000001) {
+    if (oldDebt != null && alreadyPaid > netTotal + 0.000001) {
       msg('إجمالي الفاتورة الجديد أقل من المبلغ الذي تم تسديده من دينها.');
       return;
     }
@@ -10524,12 +10524,12 @@ class _HomePageState extends State<HomePage> {
       );
       data[keyName]!.addAll(updatedRows);
 
-      if (paidAmount < total - 0.000001) {
+      if (paidAmount < netTotal - 0.000001) {
         if (oldDebt != null) {
           oldDebt['party'] = party;
           oldDebt['direction'] = sale ? 'in' : 'out';
           oldDebt['amount'] = netTotal;
-          oldDebt['remaining'] = (total - alreadyPaid).clamp(
+          oldDebt['remaining'] = (netTotal - alreadyPaid).clamp(
             0.0,
             double.infinity,
           );
@@ -13857,18 +13857,18 @@ class _HomePageState extends State<HomePage> {
             rows.sort(compareRows);
             final periodTotal = allRows.fold<double>(
               0,
-              (sum, row) => sum + n(row['total']),
+              (sum, row) => sum + salesNetRowTotal(row),
             );
             final filteredTotal = rows.fold<double>(
               0,
-              (sum, row) => sum + n(row['total']),
+              (sum, row) => sum + salesNetRowTotal(row),
             );
             final cashTotal = rows
                 .where((row) => row['payment'] != 'آجل')
-                .fold<double>(0, (sum, row) => sum + n(row['total']));
+                .fold<double>(0, (sum, row) => sum + salesNetRowTotal(row));
             final creditTotal = rows
                 .where((row) => row['payment'] == 'آجل')
-                .fold<double>(0, (sum, row) => sum + n(row['total']));
+                .fold<double>(0, (sum, row) => sum + salesNetRowTotal(row));
             final lines = <String>[
               'إجمالي مبيعات الفترة: ${money(periodTotal)}',
               'إجمالي النتائج بعد التصفية: ${money(filteredTotal)}',
