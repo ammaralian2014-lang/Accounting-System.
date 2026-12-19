@@ -1677,7 +1677,7 @@ class _HomePageState extends State<HomePage> {
       if(storedToken!=null&&storedToken.isNotEmpty&&storedToken==hello['pairingToken']&&!enrolling){
         _authorizedSyncConnections[connectionId]=remoteId;
         await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':true,'pairingToken':storedToken,
-          'forceSnapshot':false,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings});
+          'forceSnapshot':false,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
         if(hello['snapshotComplete']==true)await _sendPendingSyncOperations(connectionId);
       }else{
         await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':false,'reason':'invalidDeviceToken'});
@@ -1709,7 +1709,7 @@ class _HomePageState extends State<HomePage> {
     await secureStorage.write(key:tokenKey,value:token);
     _authorizedSyncConnections[connectionId]=remoteId;
     await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':true,'pairingToken':token,'forceSnapshot':true,
-      'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings});
+      'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
     msg(enrolling?'تم اعتماد حساب الموظف وإضافته إلى الشركة.':'تم اعتماد جهاز الموظف وربطه.');
   }
 
@@ -1885,6 +1885,11 @@ class _HomePageState extends State<HomePage> {
             accounts[index]['workspaceId'] = message['workspaceId'].toString();
             accounts[index]['managerUsername'] = respondingManager;
             accounts[index]['enrollmentPending'] = false;
+            if (message['permissions'] is List) {
+              accounts[index]['permissions'] = List<dynamic>.from(message['permissions'] as List);
+              employeeAllowedPages.value = (message['permissions'] as List)
+                  .map((value) => int.tryParse(value.toString())).whereType<int>().toSet();
+            }
             await prefs.setStringList(_accountsStorageKey, accounts.map(jsonEncode).toList());
           }
         }
