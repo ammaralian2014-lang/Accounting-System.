@@ -14,6 +14,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'printer_connection_settings_page.dart';
 import 'bluetooth_sync_service.dart';
 import 'bluetooth_sync_page.dart';
 import 'bluetooth_sync_admin_pages.dart';
@@ -16341,6 +16342,31 @@ class _HomePageState extends State<HomePage> {
             ),
             trailing: const Icon(Icons.chevron_left),
             onTap: editDisplaySettings,
+          ),
+        ),
+        Card(
+          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: ListTile(
+            leading: const Icon(Icons.print_outlined),
+            title: const Text('إعدادات الطابعة'),
+            subtitle: Text(
+              settings['invoicePrinterName']?.toString().trim().isNotEmpty == true
+                  ? 'الطابعة المحددة: ${settings['invoicePrinterName']}'
+                  : 'اختيار طريقة الطباعة والبحث عن الطابعات القريبة',
+            ),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => PrinterConnectionSettingsPage(
+                  initialSettings: Map<String, dynamic>.from(settings),
+                  onSave: (values) async {
+                    settings.addAll(values);
+                    await saveData();
+                    if (mounted) setState(() {});
+                  },
+                ),
+              ),
+            ),
           ),
         ),
         Card(
