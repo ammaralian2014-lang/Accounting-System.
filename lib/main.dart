@@ -6317,21 +6317,7 @@ class _HomePageState extends State<HomePage> {
       if (settings['invoicePrintMethod'] == 'thermal') {
         await printSalesInvoiceDirect(savedInvoice);
       } else {
-        try {
-          final selectedPaper =
-              settings['invoicePaperSize']?.toString() ??
-              (settings['invoiceDefaultPrintFormat'] == 'a4' ? 'a4' : 'a5');
-          final bytes = await buildSalesInvoicePdf(
-            savedInvoice,
-            paperSize: selectedPaper,
-          );
-          await Printing.layoutPdf(
-            onLayout: (_) async => bytes,
-            name: 'invoice_$invoiceNumber.pdf',
-          );
-        } catch (error) {
-          msg('تعذرت الطباعة عبر أندرويد: $error');
-        }
+        await printSalesInvoiceAndroid(savedInvoice);
       }
     }
   }
@@ -9360,20 +9346,7 @@ class _HomePageState extends State<HomePage> {
               )
             else
               FilledButton.icon(
-                onPressed: () async {
-                  try {
-                    final bytes = await buildSalesInvoicePdf(
-                      invoice,
-                      a4Pdf: settings['invoiceDefaultPrintFormat'] == 'a4',
-                    );
-                    await Printing.layoutPdf(
-                      onLayout: (_) async => bytes,
-                      name: 'invoice_${invoice['invoiceNumber'] ?? ''}.pdf',
-                    );
-                  } catch (error) {
-                    msg('تعذرت الطباعة عبر أندرويد: $error');
-                  }
-                },
+                onPressed: () => printSalesInvoiceAndroid(invoice),
                 icon: const Icon(Icons.print),
                 label: const Text('طباعة'),
               ),
@@ -9936,6 +9909,59 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  PdfPageFormat invoiceAndroidPageFormat(
+    String paperSize,
+    Map<String, dynamic> invoice,
+  ) {
+    if (paperSize == 'a4') return PdfPageFormat.a4;
+    if (paperSize == 'a5') return PdfPageFormat.a5;
+
+    final compact = paperSize == '58';
+    final rows = (invoice['rows'] as List? ?? const []);
+    final rollHeightMm = 85.0 + rows.fold<double>(0, (sum, row) {
+      final item = row is Map ? row : const <String, dynamic>{};
+      final nameLength = (item['name'] ?? '').toString().length;
+      return sum +
+          12.0 +
+          (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
+    });
+    final margin = (compact ? 4.0 : 6.0) * PdfPageFormat.mm;
+    return PdfPageFormat(
+      (compact ? 58.0 : 80.0) * PdfPageFormat.mm,
+      rollHeightMm * PdfPageFormat.mm,
+      marginAll: margin,
+    );
+  }
+
+  Future<void> printSalesInvoiceAndroid(
+    Map<String, dynamic> invoice, {
+    String? paperSize,
+  }) async {
+    var selectedPaper =
+        paperSize ??
+        settings['invoicePaperSize']?.toString() ??
+        (settings['invoiceDefaultPrintFormat'] == 'a4' ? 'a4' : 'a5');
+    if (!['a4', 'a5', '58', '80'].contains(selectedPaper)) {
+      selectedPaper = 'a5';
+    }
+
+    try {
+      await Printing.layoutPdf(
+        name: 'invoice_${invoice['invoiceNumber'] ?? ''}.pdf',
+        format: invoiceAndroidPageFormat(selectedPaper, invoice),
+        // Keep the paper size selected in the app as the source of truth.
+        // Re-layout from the Android dialog could silently replace it.
+        dynamicLayout: false,
+        onLayout: (_) async => buildSalesInvoicePdf(
+          invoice,
+          paperSize: selectedPaper,
+        ),
+      );
+    } catch (error) {
+      msg('تعذرت الطباعة عبر أندرويد: $error');
+    }
+  }
+
   Future<void> printSalesInvoice(
     Map<String, dynamic> invoice, {
     bool a4Pdf = false,
@@ -10077,22 +10103,10 @@ class _HomePageState extends State<HomePage> {
                         );
                         return;
                       }
-                      try {
-                        final bytes = await buildSalesInvoicePdf(
-                          invoice,
-                          paperSize: selectedPaper,
-                        );
-                        await Printing.layoutPdf(
-                          onLayout: (_) async => bytes,
-                          name: invoiceName,
-                        );
-                      } catch (error) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('تعذرت الطباعة: $error')),
-                          );
-                        }
-                      }
+                      await printSalesInvoiceAndroid(
+                        invoice,
+                        paperSize: selectedPaper,
+                      );
                     },
                   ),
                 ],
