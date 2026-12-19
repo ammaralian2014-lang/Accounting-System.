@@ -1455,7 +1455,7 @@ class _HomePageState extends State<HomePage> {
       'footer': 10.0,
     },
     'reportPrintHeader': {
-      'content': '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}',
+      'content': '{اسم النشاط التجاري}\nالعنوان: {العنوان}\nالهاتف: {الهاتف}',
       'fontSize': 9.0,
       'lineSpacing': 3.0,
       'alignment': 'وسط',
@@ -1468,9 +1468,6 @@ class _HomePageState extends State<HomePage> {
       'alignment': 'وسط',
       'color': '#666666',
     },
-    'invoicePaperWidth': 80,
-    'invoiceDefaultPrintFormat': 'roll',
-    'invoiceA4FontSize': 11.0,
     'invoicePrintEnding': {
       'content': 'شكراً لثقتكم بـ{اسم النشاط التجاري}',
       'fontSize': 12.0,
@@ -1586,7 +1583,7 @@ class _HomePageState extends State<HomePage> {
     'currencySymbol': '',
     'displaySettings': defaultDisplaySettings(),
     'reportPrintHeader': {
-      'content': '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}',
+      'content': '{اسم النشاط التجاري}\nالعنوان: {العنوان}\nالهاتف: {الهاتف}',
       'fontSize': 9.0,
       'lineSpacing': 3.0,
       'alignment': 'وسط',
@@ -1599,9 +1596,6 @@ class _HomePageState extends State<HomePage> {
       'alignment': 'وسط',
       'color': '#666666',
     },
-    'invoicePaperWidth': 80,
-    'invoiceDefaultPrintFormat': 'roll',
-    'invoiceA4FontSize': 11.0,
     'invoicePrintEnding': {
       'content': 'شكراً لثقتكم بـ{اسم النشاط التجاري}',
       'fontSize': 12.0,
@@ -9433,7 +9427,6 @@ class _HomePageState extends State<HomePage> {
             OutlinedButton.icon(
               onPressed: () => printSalesInvoice(
                 invoice,
-                a4Pdf: settings['invoiceDefaultPrintFormat'] == 'a4',
               ),
               icon: const Icon(Icons.preview),
               label: const Text('تصدير'),
@@ -9507,7 +9500,6 @@ class _HomePageState extends State<HomePage> {
         (a4Pdf
             ? 'a4'
             : (settings['invoicePaperSize']?.toString() ??
-                  settings['invoicePaperWidth']?.toString() ??
                   '80'));
     final paperWidthMm = selectedPaper == '58' ? 58.0 : 80.0;
     a4Pdf = selectedPaper == 'a4' || selectedPaper == 'a5';
@@ -9911,7 +9903,7 @@ class _HomePageState extends State<HomePage> {
         paperSize ?? settings['invoicePaperSize']?.toString() ?? '';
     final paperWidth = paperSetting == '58' || paperSetting == '80'
         ? paperSetting
-        : (settings['invoicePaperWidth']?.toString() == '58' ? '58' : '80');
+        : '80';
     final manager = PrinterManager.instance;
     final printerType = switch (connection) {
       'bluetooth' => PrinterType.bluetooth,
@@ -10044,7 +10036,7 @@ class _HomePageState extends State<HomePage> {
     var selectedPaper =
         paperSize ??
         settings['invoicePaperSize']?.toString() ??
-        (settings['invoiceDefaultPrintFormat'] == 'a4' ? 'a4' : 'a5');
+        'a5';
     if (!['a4', 'a5', '58', '80'].contains(selectedPaper)) {
       selectedPaper = 'a5';
     }
@@ -12711,7 +12703,7 @@ class _HomePageState extends State<HomePage> {
     );
     final headerTemplate =
         (headerConfig['content'] ??
-                '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}')
+                '{اسم النشاط التجاري}\nالعنوان: {العنوان}\nالهاتف: {الهاتف}')
             .toString();
     final footerTemplate =
         (footerConfig['content'] ?? 'صفحة {صفحة} من {عدد الصفحات}').toString();
@@ -16233,10 +16225,6 @@ class _HomePageState extends State<HomePage> {
                 settings['invoicePrintEnding'] = {'content': footerController.text, 'fontSize': 10.0, 'alignment': footerAlignment, 'color': footerColor};
                 settings['invoiceFontSizes'] = {...fontValues, 'footer': 10.0};
                 settings['invoicePrintBody'] = {'color': bodyColor, 'bold': bodyBold};
-                settings.remove('invoiceA4FontSize');
-                settings.remove('invoiceA4Style');
-                settings.remove('invoicePaperWidth');
-                settings.remove('invoiceDefaultPrintFormat');
                 await saveData();
                 if (dialogContext.mounted) Navigator.pop(dialogContext);
                 if (mounted) setState(() {});
@@ -16335,7 +16323,7 @@ class _HomePageState extends State<HomePage> {
     }
 
     final header = currentConfig('reportPrintHeader', {
-      'content': '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}',
+      'content': '{اسم النشاط التجاري}\nالعنوان: {العنوان}\nالهاتف: {الهاتف}',
       'fontSize': 9.0,
       'lineSpacing': 3.0,
       'alignment': 'وسط',
