@@ -1674,14 +1674,24 @@ class _HomePageState extends State<HomePage> {
     final tokenKey='bluetooth_trusted_device_${Uri.encodeComponent(managerUsername)}_$remoteId';
     final storedToken=await secureStorage.read(key:tokenKey);
     if(trusted.contains(remoteId)){
-      if(storedToken!=null&&storedToken.isNotEmpty&&storedToken==hello['pairingToken']&&!enrolling){
+      final alreadyLinkedToThisManager = existing.isNotEmpty &&
+          existing['role']?.toString() == 'employee' &&
+          existing['active'] != false &&
+          existing['accountId']?.toString() == accountId &&
+          existing['managerUsername']?.toString().trim().toLowerCase() == managerUsername &&
+          existing['workspaceId']?.toString().trim() == workspace;
+      final suppliedToken = hello['pairingToken']?.toString() ?? '';
+      if(alreadyLinkedToThisManager && storedToken != null && storedToken.isNotEmpty &&
+          (suppliedToken.isEmpty || suppliedToken == storedToken)){
+        // Recover an already-approved first pairing if the authorization packet
+        // or the employee's local save was interrupted by a disconnect.
         _authorizedSyncConnections[connectionId]=remoteId;
         await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':true,'pairingToken':storedToken,
-          'forceSnapshot':false,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
+          'forceSnapshot':hello['snapshotComplete']!=true,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings,'permissions':existing['permissions'] is List?existing['permissions']:[..._defaultEmployeePages]});
         if(hello['snapshotComplete']==true)await _sendPendingSyncOperations(connectionId);
       }else{
         await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':false,'reason':'invalidDeviceToken'});
-        msg('تم رفض الجهاز: رمز أمان الجهاز غير صحيح.');
+        msg('تم رفض الجهاز: الحساب أو رمز أمان الجهاز غير مطابق للاعتماد المحفوظ.');
       }return;
     }
     if(_approvalDialogsOpen.contains(remoteId)||!mounted)return;
@@ -1919,7 +1929,9 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     if (type == 'snapshotStart') {
-      if (!_authorizedSyncConnections.containsKey(connectionId)) return;
+      // Initial snapshots are authoritative and must flow from manager to employee only.
+      if (authenticatedRole.value == 'manager' ||
+          _authorizedSyncConnections[connectionId] != 'manager') return;
       final sections = (message['sections'] as List? ?? const []).map((e) => e.toString()).toSet();
       final localAccount = await _currentLoginAccount();
       final expectedWorkspace = localAccount['workspaceId']?.toString().trim() ?? '';
@@ -1936,7 +1948,8 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     if (type == 'snapshotChunk') {
-      if (!_authorizedSyncConnections.containsKey(connectionId)) return;
+      if (authenticatedRole.value == 'manager' ||
+          _authorizedSyncConnections[connectionId] != 'manager') return;
       final snapshot = _incomingSnapshots[connectionId];
       final section = message['section']?.toString() ?? '';
       final rows = message['rows'];
@@ -1945,7 +1958,8 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     if (type == 'snapshotEnd') {
-      if (!_authorizedSyncConnections.containsKey(connectionId)) return;
+      if (authenticatedRole.value == 'manager' ||
+          _authorizedSyncConnections[connectionId] != 'manager') return;
       final snapshot = _incomingSnapshots.remove(connectionId);
       final expectedDigest = _incomingSnapshotDigests.remove(connectionId) ?? '';
       final coveredOperationIds = _incomingSnapshotCoveredOperations.remove(connectionId) ?? <String>[];
@@ -2095,6 +2109,7 @@ class _HomePageState extends State<HomePage> {
     var changed = false;
     final prefs = await SharedPreferences.getInstance();
     final trustedDeviceIds = prefs.getStringList(_syncPreferenceKey('trusted_bluetooth_devices')) ?? <String>[];
+    final connectionPeerId = _authorizedSyncConnections[connectionId];
 
     for (final raw in incoming) {
       if (raw is! Map) continue;
@@ -2106,7 +2121,9 @@ class _HomePageState extends State<HomePage> {
       final remoteDeviceId = operation['deviceId']?.toString() ?? '';
       if (operationId.isEmpty || recordId.isEmpty || remoteDeviceId.isEmpty ||
           !_syncableSections.contains(section) || !['upsert', 'delete'].contains(action)) continue;
-      if (authenticatedRole.value == 'manager' && !trustedDeviceIds.contains(remoteDeviceId)) continue;
+      if (authenticatedRole.value == 'manager' &&
+          (connectionPeerId == null || remoteDeviceId != connectionPeerId ||
+              !trustedDeviceIds.contains(connectionPeerId))) continue;
       if (processedIds.contains(operationId)) {
         acknowledgements.add(operationId);
         continue;
