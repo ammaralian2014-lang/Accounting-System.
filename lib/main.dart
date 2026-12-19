@@ -9459,6 +9459,13 @@ class _HomePageState extends State<HomePage> {
     String? paperSize,
   }) async {
     final rows = (invoice['rows'] as List).whereType<Map>().toList();
+    final invoiceBodySettings = settings['invoicePrintBody'] is Map
+        ? Map<String, dynamic>.from(settings['invoicePrintBody'] as Map)
+        : <String, dynamic>{};
+    final invoiceBodyRowSpacing =
+        ((invoiceBodySettings['rowSpacing'] as num?)?.toDouble() ?? 2.0)
+            .clamp(0.0, 10.0)
+            .toDouble();
     final total = rows.fold<double>(0.0, (sum, row) => sum + n(row['total']));
     final id = invoice['invoiceId']?.toString();
     final debt = data['debts']!
@@ -9511,6 +9518,7 @@ class _HomePageState extends State<HomePage> {
           final nameLength = (row['name'] ?? '').toString().length;
           return sum +
               12.0 +
+              (invoiceBodyRowSpacing * 2) +
               (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
         });
     const a4FontSize = 11.0;
@@ -9587,9 +9595,7 @@ class _HomePageState extends State<HomePage> {
       }
     }
 
-    final invoiceBody = settings['invoicePrintBody'] is Map
-        ? Map<String, dynamic>.from(settings['invoicePrintBody'] as Map)
-        : <String, dynamic>{};
+    final invoiceBody = invoiceBodySettings;
     final invoiceBodyColor = invoiceConfigColor(invoiceBody['color'] ?? '#222222', PdfColors.grey900);
     final invoiceBodyBold = invoiceBody['bold'] == true;
     final invoiceHeader = settings['invoicePrintHeader'] is Map
@@ -9776,7 +9782,7 @@ class _HomePageState extends State<HomePage> {
                                   ]
                                   .map(
                                     (label) => pw.Padding(
-                                      padding: const pw.EdgeInsets.all(2),
+                                      padding: pw.EdgeInsets.symmetric(horizontal: 2, vertical: invoiceBodyRowSpacing),
                                       child: pw.Text(
                                         label,
                                         textAlign: pw.TextAlign.center,
@@ -9805,7 +9811,7 @@ class _HomePageState extends State<HomePage> {
                             children: values
                                 .map(
                                   (value) => pw.Padding(
-                                    padding: const pw.EdgeInsets.all(2),
+                                    padding: pw.EdgeInsets.symmetric(horizontal: 2, vertical: invoiceBodyRowSpacing),
                                     child: pw.Text(
                                       value,
                                       textAlign: pw.TextAlign.center,
@@ -16067,6 +16073,8 @@ class _HomePageState extends State<HomePage> {
     var headerLineSpacing = (header['lineSpacing'] as num?)?.toDouble() ?? 2.0;
     var bodyColor = (body['color'] ?? '#222222').toString();
     var bodyBold = body['bold'] == true;
+    var bodyRowSpacing =
+        ((body['rowSpacing'] as num?)?.toDouble() ?? 2.0).clamp(0.0, 10.0).toDouble();
     var footerColor = (footer['color'] ?? '#222222').toString();
     const colors = <String, String>{
       'أسود': '#222222', 'رمادي': '#666666', 'أزرق': '#174EA6',
@@ -16173,6 +16181,21 @@ class _HomePageState extends State<HomePage> {
                     value: bodyBold,
                     onChanged: (v) => refresh(() => bodyBold = v),
                   ),
+                  Row(
+                    children: [
+                      const Text('تباعد أسطر محتوى الفاتورة'),
+                      const Spacer(),
+                      Text(bodyRowSpacing.toStringAsFixed(1)),
+                    ],
+                  ),
+                  Slider(
+                    value: bodyRowSpacing,
+                    min: 0,
+                    max: 10,
+                    divisions: 20,
+                    label: bodyRowSpacing.toStringAsFixed(1),
+                    onChanged: (v) => refresh(() => bodyRowSpacing = v),
+                  ),
                   const Divider(height: 20),
                   const Text('أحجام الخطوط', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   ...[
@@ -16242,7 +16265,7 @@ class _HomePageState extends State<HomePage> {
                               ['م', 'الصنف', 'الكمية', 'الإجمالي'],
                               ['1', 'مثال صنف', '2', '20.00'],
                             ].map((row) => TableRow(children: row.map((cell) => Padding(
-                              padding: const EdgeInsets.all(5),
+                              padding: EdgeInsets.symmetric(horizontal: 5, vertical: bodyRowSpacing),
                               child: Text(cell, textAlign: TextAlign.center,
                                 style: TextStyle(color: previewColor(bodyColor), fontWeight: bodyBold ? FontWeight.bold : FontWeight.normal, fontSize: 11)),
                             )).toList())).toList(),
@@ -16273,7 +16296,11 @@ class _HomePageState extends State<HomePage> {
                 settings['invoicePrintHeader'] = {'content': headerController.text, 'alignment': headerAlignment, 'color': headerColor, 'bold': headerBold, 'lineSpacing': headerLineSpacing};
                 settings['invoicePrintEnding'] = {'content': footerController.text, 'fontSize': 10.0, 'alignment': footerAlignment, 'color': footerColor};
                 settings['invoiceFontSizes'] = {...fontValues, 'footer': 10.0};
-                settings['invoicePrintBody'] = {'color': bodyColor, 'bold': bodyBold};
+                settings['invoicePrintBody'] = {
+                  'color': bodyColor,
+                  'bold': bodyBold,
+                  'rowSpacing': bodyRowSpacing,
+                };
                 await saveData();
                 if (dialogContext.mounted) Navigator.pop(dialogContext);
                 if (mounted) setState(() {});
