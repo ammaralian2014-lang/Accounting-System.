@@ -4509,6 +4509,9 @@ class _HomePageState extends State<HomePage> {
     final itemFieldFocusNode = FocusNode(debugLabel: 'invoice-item-field');
     final priceController = TextEditingController();
     final paidController = TextEditingController();
+    final discountController = TextEditingController(
+      text: (initialInvoice?['discountAmount'] ?? 0).toString(),
+    );
     final parties =
         (data[sale ? 'customers' : 'suppliers'] ?? <Map<String, dynamic>>[])
             .map((e) => e['name']?.toString() ?? '')
@@ -4613,10 +4616,16 @@ class _HomePageState extends State<HomePage> {
             0,
             (s, e) => s + n(e['total']),
           );
+          final discountValue = sale
+              ? n(discountController.text).clamp(0.0, invoiceTotal).toDouble()
+              : 0.0;
+          final netInvoiceTotal = (invoiceTotal - discountValue)
+              .clamp(0.0, double.infinity)
+              .toDouble();
           if (sale && (payment == 'نقدي' || selectedParty == 'زبون نقدي')) {
-            // تبقى آلية فاتورة المبيعات النقدية كما هي.
+            // تبقى آلية فاتورة المبيعات النقدية كما هي، مع اعتماد الصافي بعد الحسم.
             paidTouched = false;
-            paidController.text = invoiceTotal.toString();
+            paidController.text = netInvoiceTotal.toString();
           } else if (!sale && payment == 'نقدي') {
             // فاتورة المشتريات النقدية تُدفع كاملة والدفعة غير قابلة للتعديل.
             paidTouched = false;
@@ -4629,8 +4638,8 @@ class _HomePageState extends State<HomePage> {
           }
           final paidValue = n(
             paidController.text,
-          ).clamp(0.0, invoiceTotal).toDouble();
-          final remainingValue = (invoiceTotal - paidValue)
+          ).clamp(0.0, netInvoiceTotal).toDouble();
+          final remainingValue = (netInvoiceTotal - paidValue)
               .clamp(0.0, double.infinity)
               .toDouble();
 
@@ -4847,7 +4856,7 @@ class _HomePageState extends State<HomePage> {
                         paidTouched = false;
                         paidController.text = payment == 'آجل'
                             ? '0'
-                            : invoiceTotal.toString();
+                            : (sale ? netInvoiceTotal : invoiceTotal).toString();
                       }),
                     ),
                   ),
@@ -5886,6 +5895,26 @@ class _HomePageState extends State<HomePage> {
                                 ],
                               ),
                             ),
+                            if (sale) ...[
+                              const SizedBox(height: 12),
+                              labeledField(
+                                'الحسم (مبلغ)',
+                                TextField(
+                                  controller: discountController,
+                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                  decoration: fieldDecoration(''),
+                                  onChanged: (_) => refresh(() {}),
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  'الصافي بعد الحسم: ${money(netInvoiceTotal)}',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, color: ink),
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             Row(
                               children: [
@@ -6005,12 +6034,18 @@ class _HomePageState extends State<HomePage> {
                                   0,
                                   (sum, row) => sum + n(row['total']),
                                 );
+                                final discountNow = sale ? n(discountController.text) : 0.0;
+                                if (discountNow < 0 || discountNow > totalNow + 0.000001) {
+                                  msg('الحسم يجب أن يكون بين صفر وإجمالي الفاتورة');
+                                  return;
+                                }
+                                final netTotalNow = totalNow - discountNow;
                                 final paidNow =
                                     (sale && effectiveParty == 'زبون نقدي')
-                                    ? totalNow
+                                    ? netTotalNow
                                     : n(paidController.text);
                                 if (paidNow < 0 ||
-                                    paidNow > totalNow + 0.000001) {
+                                    paidNow > netTotalNow + 0.000001) {
                                   msg(
                                     'الدفعة يجب أن تكون بين صفر وإجمالي الفاتورة',
                                   );
@@ -6058,7 +6093,10 @@ class _HomePageState extends State<HomePage> {
                                       ? 'نقدي'
                                       : 'آجل',
                                   'paidAmount': paidNow,
-                                  'balance': totalNow - paidNow,
+                                  'discountAmount': discountNow,
+                                  'invoiceTotal': totalNow,
+                                  'netTotal': netTotalNow,
+                                  'balance': netTotalNow - paidNow,
                                   'lines': lines
                                       .map((e) => Map<String, dynamic>.from(e))
                                       .toList(),
@@ -6094,12 +6132,18 @@ class _HomePageState extends State<HomePage> {
                                     0,
                                     (sum, row) => sum + n(row['total']),
                                   );
+                                  final discountNow = n(discountController.text);
+                                  if (discountNow < 0 || discountNow > totalNow + 0.000001) {
+                                    msg('الحسم يجب أن يكون بين صفر وإجمالي الفاتورة');
+                                    return;
+                                  }
+                                  final netTotalNow = totalNow - discountNow;
                                   final paidNow =
                                       (effectiveParty == 'زبون نقدي')
-                                      ? totalNow
+                                      ? netTotalNow
                                       : n(paidController.text);
                                   if (paidNow < 0 ||
-                                      paidNow > totalNow + 0.000001) {
+                                      paidNow > netTotalNow + 0.000001) {
                                     msg(
                                       'الدفعة يجب أن تكون بين صفر وإجمالي الفاتورة',
                                     );
@@ -6112,7 +6156,10 @@ class _HomePageState extends State<HomePage> {
                                         ? 'نقدي'
                                         : 'آجل',
                                     'paidAmount': paidNow,
-                                    'balance': totalNow - paidNow,
+                                    'discountAmount': discountNow,
+                                    'invoiceTotal': totalNow,
+                                    'netTotal': netTotalNow,
+                                    'balance': netTotalNow - paidNow,
                                     'lines': lines
                                         .map(
                                           (e) => Map<String, dynamic>.from(e),
@@ -6183,6 +6230,7 @@ class _HomePageState extends State<HomePage> {
     itemFieldFocusNode.dispose();
     priceController.dispose();
     paidController.dispose();
+    discountController.dispose();
     return result;
   }
 
@@ -6268,7 +6316,7 @@ class _HomePageState extends State<HomePage> {
       await addRecord('debts', {
         'direction': 'out',
         'party': party,
-        'amount': invoiceTotal,
+        'amount': netInvoiceTotal,
         'remaining': n(header['balance']),
         'invoiceId': invoiceId,
         'invoiceNumber': invoiceNumber,
@@ -6326,6 +6374,8 @@ class _HomePageState extends State<HomePage> {
       0,
       (sum, row) => sum + n(row['total']),
     );
+    final discountAmount = n(header['discountAmount']).clamp(0.0, invoiceTotal).toDouble();
+    final netInvoiceTotal = invoiceTotal - discountAmount;
     final party = (header['party'] ?? '').trim().isEmpty
         ? 'زبون نقدي'
         : header['party']!.trim();
@@ -6340,6 +6390,8 @@ class _HomePageState extends State<HomePage> {
             'payment': header['payment'],
             'paidAmount': n(header['paidAmount']),
             'balance': n(header['balance']),
+            'discountAmount': discountAmount,
+            'netTotal': netInvoiceTotal,
             'previousBalance': previousBalance,
             'party': party,
             'date': header['date'],
@@ -6405,6 +6457,9 @@ class _HomePageState extends State<HomePage> {
         'payment': header['payment'],
         'paidAmount': n(header['paidAmount']),
         'balance': n(header['balance']),
+        'discountAmount': discountAmount,
+        'netTotal': netInvoiceTotal,
+        'invoiceTotal': invoiceTotal,
         'previousBalance': previousBalance,
         'rows': invoiceRows,
       };
@@ -9358,6 +9413,9 @@ class _HomePageState extends State<HomePage> {
           'paidAmount': row['paidAmount'],
           'balance': row['balance'],
           'previousBalance': row['previousBalance'],
+          'discountAmount': row['discountAmount'],
+          'netTotal': row['netTotal'],
+          'invoiceTotal': row['invoiceTotal'],
           'date': row['date'],
           'createdAt': row['createdAt'],
           'rows': <Map<String, dynamic>>[],
@@ -9375,6 +9433,7 @@ class _HomePageState extends State<HomePage> {
   ) async {
     final lines = invoice['rows'] as List<Map<String, dynamic>>;
     final total = lines.fold<double>(0, (sum, row) => sum + n(row['total']));
+    final discount = n(invoice['discountAmount'] ?? (lines.isNotEmpty ? lines.first['discountAmount'] : 0)).clamp(0.0, total).toDouble();
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -9407,6 +9466,8 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
                 const Divider(),
+                if (discount > 0)
+                  ListTile(contentPadding: EdgeInsets.zero, title: const Text('الحسم'), trailing: Text(money(discount))),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text(
@@ -9467,6 +9528,8 @@ class _HomePageState extends State<HomePage> {
             .clamp(0.0, 10.0)
             .toDouble();
     final total = rows.fold<double>(0.0, (sum, row) => sum + n(row['total']));
+    final discount = n(invoice['discountAmount'] ?? (rows.isNotEmpty ? rows.first['discountAmount'] : 0)).clamp(0.0, total).toDouble();
+    final netTotal = (total - discount).clamp(0.0, double.infinity).toDouble();
     final id = invoice['invoiceId']?.toString();
     final debt = data['debts']!
         .where(
@@ -9492,8 +9555,8 @@ class _HomePageState extends State<HomePage> {
         ? debt
         : (rows.isNotEmpty && rows.first['balance'] != null
               ? n(rows.first['balance'])
-              : (invoice['payment'] == 'آجل' ? total : 0.0));
-    final paid = (total - currentBalance)
+              : (invoice['payment'] == 'آجل' ? netTotal : 0.0));
+    final paid = (netTotal - currentBalance)
         .clamp(0.0, double.infinity)
         .toDouble();
     final fontData = await rootBundle.load(
@@ -9838,10 +9901,14 @@ class _HomePageState extends State<HomePage> {
                       bold: true,
                       color: invoiceBodyColor,
                     ),
-                    _receiptTotalLine(
-                      font,
-                      'رصيد سابق',
-                      money(previous),
+                    if (discount > 0)
+                      _receiptTotalLine(font, 'الحسم', money(discount), totalsSize, color: invoiceBodyColor),
+                    _receiptTotalLine(font, 'الإجمالي بعد الحسم', money(netTotal), totalsSize, bold: true, color: invoiceBodyColor),
+                    if (invoice['payment'] == 'آجل' && previous > 0.000001)
+                      _receiptTotalLine(
+                        font,
+                        'رصيد سابق',
+                        money(previous),
                       totalsSize,
                       color: invoiceBodyColor,
                     ),
@@ -10369,10 +10436,12 @@ class _HomePageState extends State<HomePage> {
         ? (sale ? 'زبون نقدي' : 'مورد عام')
         : edited['party'].toString().trim();
     final total = lines.fold<double>(0, (sum, row) => sum + n(row['total']));
+    final discountAmount = sale ? n(edited['discountAmount']).clamp(0.0, total).toDouble() : 0.0;
+    final netTotal = total - discountAmount;
     final paidAmount = (sale && party == 'زبون نقدي')
-        ? total
-        : n(edited['paidAmount']).clamp(0.0, total).toDouble();
-    final payment = paidAmount >= total - 0.000001 ? 'نقدي' : 'آجل';
+        ? netTotal
+        : n(edited['paidAmount']).clamp(0.0, netTotal).toDouble();
+    final payment = paidAmount >= netTotal - 0.000001 ? 'نقدي' : 'آجل';
     final oldDebtIndex = data['debts']!.indexWhere(
       (debt) => debt['invoiceId']?.toString() == invoiceId,
     );
@@ -10431,8 +10500,10 @@ class _HomePageState extends State<HomePage> {
             'payment': payment,
             'paidAmount': paidAmount,
             'balance': oldDebt != null
-                ? (total - alreadyPaid).clamp(0.0, double.infinity)
-                : total - paidAmount,
+                ? (netTotal - alreadyPaid).clamp(0.0, double.infinity)
+                : netTotal - paidAmount,
+            'discountAmount': discountAmount,
+            'netTotal': netTotal,
             'previousBalance':
                 invoice['previousBalance'] ??
                 (sale ? partyBalance(party, 'in') : 0),
@@ -10457,7 +10528,7 @@ class _HomePageState extends State<HomePage> {
         if (oldDebt != null) {
           oldDebt['party'] = party;
           oldDebt['direction'] = sale ? 'in' : 'out';
-          oldDebt['amount'] = total;
+          oldDebt['amount'] = netTotal;
           oldDebt['remaining'] = (total - alreadyPaid).clamp(
             0.0,
             double.infinity,
@@ -10470,8 +10541,8 @@ class _HomePageState extends State<HomePage> {
           data['debts']!.add({
             'direction': sale ? 'in' : 'out',
             'party': party,
-            'amount': total,
-            'remaining': total - paidAmount,
+            'amount': netTotal,
+            'remaining': netTotal - paidAmount,
             'invoiceId': invoiceId,
             'invoiceNumber': invoiceNumber,
             'note':
@@ -11876,6 +11947,16 @@ class _HomePageState extends State<HomePage> {
   // ---------------- الجرد والتقارير ----------------
 
   double periodSum(String key, String field, DateTime start, DateTime end) {
+    if (key == 'sales' && field == 'total') {
+      return data[key]!
+          .where((row) {
+            final date = rowDate(row);
+            if (date == null) return false;
+            final day = dateOnly(date);
+            return !day.isBefore(dateOnly(start)) && !day.isAfter(dateOnly(end));
+          })
+          .fold<double>(0, (sum, row) => sum + salesNetRowTotal(row));
+    }
     return data[key]!
         .where((row) {
           final date = rowDate(row);
@@ -11885,6 +11966,14 @@ class _HomePageState extends State<HomePage> {
           return !day.isBefore(dateOnly(start)) && !day.isAfter(dateOnly(end));
         })
         .fold<double>(0, (a, b) => a + n(b[field]));
+  }
+
+  double salesNetRowTotal(Map<String, dynamic> row) {
+    final gross = n(row['total']);
+    final discount = n(row['discountAmount']);
+    final invoiceGross = n(row['invoiceTotal']);
+    if (discount <= 0 || invoiceGross <= 0) return gross;
+    return (gross - discount * gross / invoiceGross).clamp(0.0, gross).toDouble();
   }
 
   double salesType(String type, DateTime start, DateTime end) {
@@ -11939,7 +12028,7 @@ class _HomePageState extends State<HomePage> {
               !day.isBefore(dateOnly(start)) &&
               !day.isAfter(dateOnly(end));
         })
-        .fold<double>(0, (sum, row) => sum + n(row['total']));
+        .fold<double>(0, (sum, row) => sum + salesNetRowTotal(row));
   }
 
   List<MapEntry<String, List<Map<String, dynamic>>>> _groupedExpenses(
@@ -12065,7 +12154,7 @@ class _HomePageState extends State<HomePage> {
       if (date == null) continue;
       final day = dateOnly(date);
       if (day.isBefore(dateOnly(start)) || day.isAfter(dateOnly(end))) continue;
-      revenue += n(row['total']);
+      revenue += salesNetRowTotal(row);
       estimatedCost +=
           n(row['quantity']) *
           unitCost(row['name'].toString(), normalizeType(row['type']));
@@ -14557,7 +14646,7 @@ class _HomePageState extends State<HomePage> {
               );
               entry['quantity'] =
                   (entry['quantity'] as double) + n(row['quantity']);
-              entry['sales'] = (entry['sales'] as double) + n(row['total']);
+              entry['sales'] = (entry['sales'] as double) + salesNetRowTotal(row);
               entry['cost'] =
                   (entry['cost'] as double) + estimatedSalesRowCost(row);
             }
@@ -14579,7 +14668,7 @@ class _HomePageState extends State<HomePage> {
                 () => {'quantity': 0, 'sales': 0},
               );
               entry['quantity'] = entry['quantity']! + n(row['quantity']);
-              entry['sales'] = entry['sales']! + n(row['total']);
+              entry['sales'] = entry['sales']! + salesNetRowTotal(row);
             }
             final bestRows = bestGroupedRows.entries.toList()
               ..sort(
