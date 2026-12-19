@@ -16649,6 +16649,7 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     if (index == tab) return;
+    _scaffoldKey.currentState?.closeDrawer();
     // احتفظ بمسار التنقل حتى يعمل زر الرجوع بين الصفحات، وليس إلى الرئيسية فقط.
     if (tabHistory.isEmpty || tabHistory.last != tab) {
       tabHistory.add(tab);
