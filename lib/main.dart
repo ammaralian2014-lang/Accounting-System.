@@ -1809,10 +1809,6 @@ class _HomePageState extends State<HomePage> {
       existing['deviceId'] = remoteId;
     }
     await prefs.setStringList(_accountsStorageKey,accounts.map(jsonEncode).toList());
-    final approvedAccount = accounts.firstWhere(
-      (entry) => entry['username']?.toString().trim().toLowerCase() == username,
-      orElse: () => <String, dynamic>{},
-    );
     if (replacingDevice) {
       await prefs.remove(replacementKey);
       await prefs.remove(_syncPreferenceKey('pending_device_replacement_expires_at'));
