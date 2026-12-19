@@ -1332,7 +1332,8 @@ class _HomePageState extends State<HomePage> {
     final prefs = await SharedPreferences.getInstance();
     final legacyAlreadyMigrated = prefs.getBool(_legacyAccountDataMigratedKey) == true;
     final scopedSettingsKey = _accountScopedStorageKey('app_settings');
-    if (!legacyAlreadyMigrated && prefs.getString(scopedSettingsKey) == null) {
+    if (!legacyAlreadyMigrated && authenticatedRole.value == 'manager' &&
+        prefs.getString(scopedSettingsKey) == null) {
       // ترحيل بيانات النسخة القديمة مرة واحدة فقط إلى أول حساب يستخدم هذا الجهاز.
       final legacySettings = prefs.getString('app_settings');
       if (legacySettings != null) await prefs.setString(scopedSettingsKey, legacySettings);
