@@ -4636,10 +4636,18 @@ class _HomePageState extends State<HomePage> {
                 ? n(initialPaid).toString()
                 : '0';
           }
+          final editingExistingInvoice = initialInvoice != null;
+          final previousBalanceValue = sale &&
+                  !editingExistingInvoice &&
+                  payment == 'آجل' &&
+                  selectedParty != 'زبون نقدي'
+              ? partyBalance(selectedParty ?? '', 'in')
+              : 0.0;
+          final totalDueValue = netInvoiceTotal + previousBalanceValue;
           final paidValue = n(
             paidController.text,
-          ).clamp(0.0, netInvoiceTotal).toDouble();
-          final remainingValue = (netInvoiceTotal - paidValue)
+          ).clamp(0.0, editingExistingInvoice ? netInvoiceTotal : totalDueValue).toDouble();
+          final remainingValue = (totalDueValue - paidValue)
               .clamp(0.0, double.infinity)
               .toDouble();
 
@@ -5915,6 +5923,19 @@ class _HomePageState extends State<HomePage> {
                                 ),
                               ),
                             ],
+                            if (sale && payment == 'آجل' && selectedParty != 'زبون نقدي' && initialInvoice == null) ...[
+                              const SizedBox(height: 8),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: Text('الرصيد السابق: ${money(previousBalanceValue)}',
+                                  style: const TextStyle(fontWeight: FontWeight.w600, color: ink)),
+                              ),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: Text('الإجمالي المستحق: ${money(totalDueValue)}',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, color: ink, fontSize: 15)),
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             Row(
                               children: [
@@ -6040,17 +6061,31 @@ class _HomePageState extends State<HomePage> {
                                   return;
                                 }
                                 final netTotalNow = totalNow - discountNow;
-                                final paidNow =
+                                final oldBalanceNow = sale &&
+                                        payment == 'آجل' &&
+                                        effectiveParty != 'زبون نقدي' &&
+                                        initialInvoice == null
+                                    ? partyBalance(effectiveParty, 'in')
+                                    : 0.0;
+                                final dueNow = netTotalNow + oldBalanceNow;
+                                final enteredPaidNow =
                                     (sale && effectiveParty == 'زبون نقدي')
                                     ? netTotalNow
                                     : n(paidController.text);
-                                if (paidNow < 0 ||
-                                    paidNow > netTotalNow + 0.000001) {
-                                  msg(
-                                    'الدفعة يجب أن تكون بين صفر وإجمالي الفاتورة',
-                                  );
+                                if (enteredPaidNow < 0 ||
+                                    enteredPaidNow > (initialInvoice == null ? dueNow : netTotalNow) + 0.000001) {
+                                  msg('الدفعة يجب أن تكون بين صفر وإجمالي المستحق');
                                   return;
                                 }
+                                final previousDebtPaidNow = initialInvoice == null
+                                    ? enteredPaidNow.clamp(0.0, oldBalanceNow).toDouble()
+                                    : 0.0;
+                                final invoicePaidNow = initialInvoice == null
+                                    ? (enteredPaidNow - previousDebtPaidNow).clamp(0.0, netTotalNow).toDouble()
+                                    : enteredPaidNow;
+                                final remainingDueNow = initialInvoice == null
+                                    ? (dueNow - enteredPaidNow).clamp(0.0, double.infinity).toDouble()
+                                    : (netTotalNow - enteredPaidNow).clamp(0.0, double.infinity).toDouble();
                                 if (!sale && payment == 'نقدي') {
                                   // عند إنشاء فاتورة جديدة نتحقق من كامل قيمتها.
                                   // عند تعديل فاتورة قائمة نعيد احتساب دفعتها القديمة مؤقتاً،
@@ -6089,14 +6124,18 @@ class _HomePageState extends State<HomePage> {
                                 Navigator.pop(dialogContext, {
                                   'party': effectiveParty,
                                   'date': dateController.text.trim(),
-                                  'payment': paidNow >= netTotalNow - 0.000001
+                                  'payment': remainingDueNow <= 0.000001
                                       ? 'نقدي'
                                       : 'آجل',
-                                  'paidAmount': paidNow,
+                                  'paidAmount': invoicePaidNow,
+                                  'totalPaidAmount': enteredPaidNow,
+                                  'previousDebtPaidAmount': previousDebtPaidNow,
+                                  'previousBalance': oldBalanceNow,
+                                  'invoiceBalance': netTotalNow - invoicePaidNow,
                                   'discountAmount': discountNow,
                                   'invoiceTotal': totalNow,
                                   'netTotal': netTotalNow,
-                                  'balance': netTotalNow - paidNow,
+                                  'balance': remainingDueNow,
                                   'lines': lines
                                       .map((e) => Map<String, dynamic>.from(e))
                                       .toList(),
@@ -6138,28 +6177,45 @@ class _HomePageState extends State<HomePage> {
                                     return;
                                   }
                                   final netTotalNow = totalNow - discountNow;
-                                  final paidNow =
-                                      (effectiveParty == 'زبون نقدي')
+                                  final oldBalanceNow = payment == 'آجل' &&
+                                          effectiveParty != 'زبون نقدي' &&
+                                          initialInvoice == null
+                                      ? partyBalance(effectiveParty, 'in')
+                                      : 0.0;
+                                  final dueNow = netTotalNow + oldBalanceNow;
+                                  final enteredPaidNow =
+                                      effectiveParty == 'زبون نقدي'
                                       ? netTotalNow
                                       : n(paidController.text);
-                                  if (paidNow < 0 ||
-                                      paidNow > netTotalNow + 0.000001) {
-                                    msg(
-                                      'الدفعة يجب أن تكون بين صفر وإجمالي الفاتورة',
-                                    );
+                                  if (enteredPaidNow < 0 ||
+                                      enteredPaidNow > (initialInvoice == null ? dueNow : netTotalNow) + 0.000001) {
+                                    msg('الدفعة يجب أن تكون بين صفر وإجمالي المستحق');
                                     return;
                                   }
+                                  final previousDebtPaidNow = initialInvoice == null
+                                      ? enteredPaidNow.clamp(0.0, oldBalanceNow).toDouble()
+                                      : 0.0;
+                                  final invoicePaidNow = initialInvoice == null
+                                      ? (enteredPaidNow - previousDebtPaidNow).clamp(0.0, netTotalNow).toDouble()
+                                      : enteredPaidNow;
+                                  final remainingDueNow = initialInvoice == null
+                                      ? (dueNow - enteredPaidNow).clamp(0.0, double.infinity).toDouble()
+                                      : (netTotalNow - enteredPaidNow).clamp(0.0, double.infinity).toDouble();
                                   Navigator.pop(dialogContext, {
                                     'party': effectiveParty,
                                     'date': dateController.text.trim(),
-                                    'payment': paidNow >= totalNow - 0.000001
+                                    'payment': remainingDueNow <= 0.000001
                                         ? 'نقدي'
                                         : 'آجل',
-                                    'paidAmount': paidNow,
+                                    'paidAmount': invoicePaidNow,
+                                    'totalPaidAmount': enteredPaidNow,
+                                    'previousDebtPaidAmount': previousDebtPaidNow,
+                                    'previousBalance': oldBalanceNow,
+                                    'invoiceBalance': netTotalNow - invoicePaidNow,
                                     'discountAmount': discountNow,
                                     'invoiceTotal': totalNow,
                                     'netTotal': netTotalNow,
-                                    'balance': netTotalNow - paidNow,
+                                    'balance': remainingDueNow,
                                     'lines': lines
                                         .map(
                                           (e) => Map<String, dynamic>.from(e),
@@ -6389,6 +6445,9 @@ class _HomePageState extends State<HomePage> {
             ...line,
             'payment': header['payment'],
             'paidAmount': n(header['paidAmount']),
+            'totalPaidAmount': n(header['totalPaidAmount'] ?? header['paidAmount']),
+            'previousDebtPaidAmount': n(header['previousDebtPaidAmount']),
+            'invoiceBalance': n(header['invoiceBalance'] ?? header['balance']),
             'balance': n(header['balance']),
             'discountAmount': discountAmount,
             'netTotal': netInvoiceTotal,
@@ -6431,12 +6490,84 @@ class _HomePageState extends State<HomePage> {
     );
     await saveData();
 
-    if (n(header['balance']) > 0.000001 && party != 'زبون نقدي') {
+    final previousDebtPaymentAmount = n(header['previousDebtPaidAmount']);
+    if (previousDebtPaymentAmount > 0.000001 && party != 'زبون نقدي') {
+      var amountToApply = previousDebtPaymentAmount;
+      final previousDebts = data['debts']!
+          .where((debt) =>
+              debt['direction'] == 'in' &&
+              debt['party'] == party &&
+              n(debt['remaining']) > 0.000001)
+          .toList()
+        ..sort((a, b) => (rowDate(a) ?? DateTime(2100))
+            .compareTo(rowDate(b) ?? DateTime(2100)));
+      final debtsBefore = previousDebts
+          .map((debt) => Map<String, dynamic>.from(debt))
+          .toList();
+      for (final debt in previousDebts) {
+        if (amountToApply <= 0.000001) break;
+        final oldRemaining = n(debt['remaining']);
+        final applied = oldRemaining < amountToApply ? oldRemaining : amountToApply;
+        debt['remaining'] = oldRemaining - applied;
+        amountToApply -= applied;
+      }
+      final paymentId = 'payment-${DateTime.now().microsecondsSinceEpoch}';
+      final paymentRecord = <String, dynamic>{
+        'id': paymentId,
+        'direction': 'in',
+        'party': party,
+        'amount': previousDebtPaymentAmount,
+        'date': header['date'],
+        'note': 'تحصيل رصيد سابق مع فاتورة المبيعات رقم $invoiceNumber',
+        'invoiceId': invoiceId,
+        'createdBy': _auditActor(),
+        'createdByRole': authenticatedRole.value,
+      };
+      setState(() {
+        data['debtPayments']!.add(paymentRecord);
+        _appendAudit(
+          'تسديد دين',
+          'debtPayments',
+          recordId: paymentId,
+          details: {
+            'party': party,
+            'direction': 'in',
+            'amount': previousDebtPaymentAmount,
+            'sourceInvoiceId': invoiceId,
+            'debtsBefore': debtsBefore,
+            'debtsAfter': previousDebts
+                .map((debt) => Map<String, dynamic>.from(debt))
+                .toList(),
+          },
+        );
+      });
+      await _queueSyncOperation(
+        action: 'upsert',
+        section: 'debtPayments',
+        recordId: paymentId,
+        payload: paymentRecord,
+      );
+      for (final debt in previousDebts) {
+        await _queueSyncOperation(
+          action: 'upsert',
+          section: 'debts',
+          recordId: debt['id']?.toString() ??
+              'debt:${debt['direction']}:${debt['party']}:${debt['date']}',
+          payload: Map<String, dynamic>.from(debt),
+        );
+      }
+      await saveData();
+    }
+
+    final currentInvoiceBalance = n(
+      header['invoiceBalance'] ?? header['balance'],
+    );
+    if (currentInvoiceBalance > 0.000001 && party != 'زبون نقدي') {
       await addRecord('debts', {
         'direction': 'in',
         'party': party,
         'amount': netInvoiceTotal,
-        'remaining': n(header['balance']),
+        'remaining': currentInvoiceBalance,
         'invoiceId': invoiceId,
         'invoiceNumber': invoiceNumber,
         'note': 'فاتورة مبيعات رقم $invoiceNumber',
@@ -6456,6 +6587,9 @@ class _HomePageState extends State<HomePage> {
         'createdAt': createdAt,
         'payment': header['payment'],
         'paidAmount': n(header['paidAmount']),
+        'totalPaidAmount': n(header['totalPaidAmount'] ?? header['paidAmount']),
+        'previousDebtPaidAmount': n(header['previousDebtPaidAmount']),
+        'invoiceBalance': n(header['invoiceBalance'] ?? header['balance']),
         'balance': n(header['balance']),
         'discountAmount': discountAmount,
         'netTotal': netInvoiceTotal,
@@ -9553,12 +9687,27 @@ class _HomePageState extends State<HomePage> {
         );
     final currentBalance = hasInvoiceDebt
         ? debt
-        : (rows.isNotEmpty && rows.first['balance'] != null
-              ? n(rows.first['balance'])
-              : (invoice['payment'] == 'آجل' ? netTotal : 0.0));
+        : (rows.isNotEmpty && rows.first['invoiceBalance'] != null
+              ? n(rows.first['invoiceBalance'])
+              : (rows.isNotEmpty && rows.first['balance'] != null
+                    ? n(rows.first['balance'])
+                    : (invoice['payment'] == 'آجل' ? netTotal : 0.0)));
     final paid = (netTotal - currentBalance)
         .clamp(0.0, double.infinity)
         .toDouble();
+    final previousPaid = n(
+      invoice['previousDebtPaidAmount'] ??
+          (rows.isNotEmpty ? rows.first['previousDebtPaidAmount'] : 0),
+    );
+    final totalPaid = n(
+      invoice['totalPaidAmount'] ??
+          (rows.isNotEmpty ? rows.first['totalPaidAmount'] : null) ??
+          (paid + previousPaid),
+    );
+    final remainingPrevious = (previous - previousPaid)
+        .clamp(0.0, double.infinity)
+        .toDouble();
+    final totalRemaining = remainingPrevious + currentBalance;
     final fontData = await rootBundle.load(
       'assets/fonts/NotoSansArabic-Regular.ttf',
     );
@@ -9920,18 +10069,17 @@ class _HomePageState extends State<HomePage> {
                       bold: true,
                       color: invoiceBodyColor,
                     ),
-                    _receiptTotalLine(font, 'المدفوع', money(paid), totalsSize, color: invoiceBodyColor),
                     _receiptTotalLine(
                       font,
-                      'الباقي من الفاتورة',
-                      money(currentBalance),
+                      'الدفعة',
+                      money(totalPaid),
                       totalsSize,
                       color: invoiceBodyColor,
                     ),
                     _receiptTotalLine(
                       font,
-                      'إجمالي المتبقي',
-                      money(previous + currentBalance),
+                      'الباقي',
+                      money(totalRemaining),
                       totalsSize,
                       bold: true,
                     ),
