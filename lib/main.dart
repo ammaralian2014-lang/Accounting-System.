@@ -6316,7 +6316,7 @@ class _HomePageState extends State<HomePage> {
       await addRecord('debts', {
         'direction': 'out',
         'party': party,
-        'amount': netInvoiceTotal,
+        'amount': invoiceTotal,
         'remaining': n(header['balance']),
         'invoiceId': invoiceId,
         'invoiceNumber': invoiceNumber,
@@ -6435,7 +6435,7 @@ class _HomePageState extends State<HomePage> {
       await addRecord('debts', {
         'direction': 'in',
         'party': party,
-        'amount': invoiceTotal,
+        'amount': netInvoiceTotal,
         'remaining': n(header['balance']),
         'invoiceId': invoiceId,
         'invoiceNumber': invoiceNumber,
@@ -9915,7 +9915,7 @@ class _HomePageState extends State<HomePage> {
                     _receiptTotalLine(
                       font,
                       'إجمالي المستحق',
-                      money(previous + total),
+                      money(previous + netTotal),
                       totalsSize,
                       bold: true,
                       color: invoiceBodyColor,
