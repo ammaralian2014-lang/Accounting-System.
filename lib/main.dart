@@ -7900,7 +7900,7 @@ class _HomePageState extends State<HomePage> {
       title: 'إضافة صنف',
       fields: [
         FormInput('name', 'اسم الصنف'),
-        FormInput('barcode', 'الباركود', required: false, isBarcode: true),
+        FormInput('barcode', 'رقم الصنف', required: false, isBarcode: true),
         FormInput('type', 'التصنيف', options: types, initial: 'عام'),
         FormInput(
           'unit',
@@ -7987,7 +7987,7 @@ class _HomePageState extends State<HomePage> {
         FormInput('name', 'اسم الصنف', initial: oldName),
         FormInput(
           'barcode',
-          'الباركود',
+          'رقم الصنف',
           initial: item['barcode']?.toString() ?? '',
           required: false,
           isBarcode: true,
