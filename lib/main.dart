@@ -16080,6 +16080,20 @@ class _HomePageState extends State<HomePage> {
           onChanged: (v) { if (v != null) changed(v); },
         );
 
+    String previewInvoiceText(String value) => value
+        .replaceAll('{اسم النشاط التجاري}', (settings['storeName'] ?? 'اسم النشاط التجاري').toString())
+        .replaceAll('{العنوان}', (settings['storeAddress'] ?? '').toString())
+        .replaceAll('{الهاتف}', (settings['storePhone'] ?? '').toString())
+        .replaceAll('{السجل التجاري}', (settings['storeCommercialRegister'] ?? '').toString())
+        .replaceAll('{الرقم الضريبي}', (settings['storeTaxNumber'] ?? '').toString())
+        .replaceAll('{بيانات أخرى}', (settings['storeOtherDetails'] ?? '').toString());
+    Color previewColor(String hex) {
+      try { return Color(int.parse('FF${hex.replaceAll('#', '')}', radix: 16)); }
+      catch (_) { return Colors.black; }
+    }
+    TextAlign previewAlignment(String value) => value == 'يمين'
+        ? TextAlign.right : value == 'يسار' ? TextAlign.left : TextAlign.center;
+
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -16095,7 +16109,7 @@ class _HomePageState extends State<HomePage> {
                   const Text('رأس الفاتورة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   const SizedBox(height: 8),
                   TextField(
-                    controller: headerController, minLines: 2, maxLines: 6,
+                    controller: headerController, onChanged: (_) => refresh(() {}), minLines: 2, maxLines: 6,
                     decoration: const InputDecoration(
                       labelText: 'محتوى رأس الفاتورة',
                       helperText: 'المتغيرات: {اسم النشاط التجاري}، {العنوان}، {الهاتف}، {السجل التجاري}، {الرقم الضريبي}، {بيانات أخرى}',
@@ -16136,9 +16150,52 @@ class _HomePageState extends State<HomePage> {
                     ],
                   )),
                   const Divider(height: 28),
+                  const Text('معاينة الفاتورة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  const SizedBox(height: 8),
+                  Card(
+                    color: Colors.white,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            previewInvoiceText(headerController.text),
+                            textAlign: previewAlignment(headerAlignment),
+                            style: TextStyle(color: previewColor(headerColor), fontSize: 12, height: 1.45),
+                          ),
+                          const Divider(color: Colors.black45),
+                          Text('رقم الفاتورة: ١٢٣٤', textAlign: TextAlign.right,
+                            style: TextStyle(color: previewColor(bodyColor), fontWeight: bodyBold ? FontWeight.bold : FontWeight.normal)),
+                          Text('التاريخ: 2026-12-19     الوقت: 10:30', textAlign: TextAlign.right,
+                            style: TextStyle(color: previewColor(bodyColor), fontWeight: bodyBold ? FontWeight.bold : FontWeight.normal)),
+                          const SizedBox(height: 8),
+                          Table(
+                            border: TableBorder.all(color: Colors.black26),
+                            children: [
+                              ['م', 'الصنف', 'الكمية', 'الإجمالي'],
+                              ['1', 'مثال صنف', '2', '20.00'],
+                            ].map((row) => TableRow(children: row.map((cell) => Padding(
+                              padding: const EdgeInsets.all(5),
+                              child: Text(cell, textAlign: TextAlign.center,
+                                style: TextStyle(color: previewColor(bodyColor), fontWeight: bodyBold ? FontWeight.bold : FontWeight.normal, fontSize: 11)),
+                            )).toList())).toList(),
+                          ),
+                          const SizedBox(height: 8),
+                          Text('إجمالي الفاتورة: 20.00', textAlign: TextAlign.right,
+                            style: TextStyle(color: previewColor(bodyColor), fontWeight: FontWeight.bold)),
+                          Text(
+                            previewInvoiceText(footerController.text),
+                            textAlign: previewAlignment(footerAlignment),
+                            style: TextStyle(color: previewColor(footerColor), fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                   const Text('تذييل الفاتورة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   const SizedBox(height: 8),
-                  TextField(controller: footerController, minLines: 1, maxLines: 4,
+                  TextField(controller: footerController, onChanged: (_) => refresh(() {}), minLines: 1, maxLines: 4,
                     decoration: const InputDecoration(labelText: 'محتوى التذييل', border: OutlineInputBorder())),
                   const SizedBox(height: 8),
                   alignmentPicker('محاذاة التذييل', footerAlignment, (v) => refresh(() => footerAlignment = v)),
