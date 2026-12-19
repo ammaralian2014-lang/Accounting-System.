@@ -6,9 +6,11 @@ import 'package:flutter_classic_bluetooth/flutter_classic_bluetooth.dart';
 import 'bluetooth_sync_service.dart';
 
 class BluetoothSyncPage extends StatefulWidget {
-  const BluetoothSyncPage({super.key, required this.service, required this.isManager});
+  const BluetoothSyncPage({super.key, required this.service, required this.isManager, required this.peerAddressKey, required this.managerServerEnabledKey});
   final BluetoothSyncService service;
   final bool isManager;
+  final String peerAddressKey;
+  final String managerServerEnabledKey;
 
   @override
   State<BluetoothSyncPage> createState() => _BluetoothSyncPageState();
@@ -28,7 +30,7 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
     super.initState();
     _listening = widget.service.isServerRunning;
     _connections = widget.service.connectedPeers;
-    if (!widget.isManager) widget.service.resumeAutoReconnect();
+    if (!widget.isManager) widget.service.resumeAutoReconnect(storageKey: widget.peerAddressKey);
     _events = widget.service.events.listen((event) {
       if (!mounted) return;
       setState(() {
@@ -60,7 +62,7 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
       await widget.service.startListening();
       await widget.service.makeDiscoverable();
       final prefs = await SharedPreferences.getInstance();
-      if (widget.isManager) await prefs.setBool('bluetooth_manager_server_enabled', true);
+      if (widget.isManager) await prefs.setBool(widget.managerServerEnabledKey, true);
       if (mounted) setState(() => _listening = true);
     } catch (e) {
       _show('تعذر تشغيل استقبال المزامنة: $e');
@@ -86,7 +88,7 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
     setState(() => _busy = true);
     try {
       await widget.service.connectTo(device.address);
-      await widget.service.rememberPeerAndAutoReconnect(device.address);
+      await widget.service.rememberPeerAndAutoReconnect(device.address, storageKey: widget.peerAddressKey);
       _show('تم إنشاء اتصال البلوتوث مع ${device.displayName}');
     } catch (e) {
       _show('تعذر الاتصال: $e');
