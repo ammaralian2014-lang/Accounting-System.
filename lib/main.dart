@@ -9619,6 +9619,7 @@ class _HomePageState extends State<HomePage> {
       invoiceHeader['color'] ?? '#666666',
       PdfColors.grey700,
     );
+    final invoiceHeaderBold = invoiceHeader['bold'] == true;
     final ending = settings['invoicePrintEnding'] is Map
         ? Map<String, dynamic>.from(settings['invoicePrintEnding'] as Map)
         : <String, dynamic>{};
@@ -9689,7 +9690,7 @@ class _HomePageState extends State<HomePage> {
                                   fontSize: entry.key == 0
                                       ? storeTitleSize
                                       : invoiceHeaderSize,
-                                  fontWeight: entry.key == 0
+                                  fontWeight: invoiceHeaderBold || entry.key == 0
                                       ? pw.FontWeight.bold
                                       : pw.FontWeight.normal,
                                   color: invoiceHeaderColor,
@@ -16061,6 +16062,7 @@ class _HomePageState extends State<HomePage> {
     var headerAlignment = (header['alignment'] ?? 'وسط').toString();
     var footerAlignment = (footer['alignment'] ?? 'وسط').toString();
     var headerColor = (header['color'] ?? '#666666').toString();
+    var headerBold = header['bold'] == true;
     var bodyColor = (body['color'] ?? '#222222').toString();
     var bodyBold = body['bold'] == true;
     var footerColor = (footer['color'] ?? '#222222').toString();
@@ -16129,6 +16131,12 @@ class _HomePageState extends State<HomePage> {
                   alignmentPicker('محاذاة رأس الفاتورة', headerAlignment, (v) => refresh(() => headerAlignment = v)),
                   const SizedBox(height: 8),
                   colorPicker('لون خط رأس الفاتورة', headerColor, (v) => refresh(() => headerColor = v)),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('خط غامق لرأس الفاتورة'),
+                    value: headerBold,
+                    onChanged: (v) => refresh(() => headerBold = v),
+                  ),
                   const Divider(height: 28),
                   const Text('محتوى الفاتورة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   const SizedBox(height: 8),
@@ -16171,7 +16179,7 @@ class _HomePageState extends State<HomePage> {
                           Text(
                             previewInvoiceText(headerController.text),
                             textAlign: previewAlignment(headerAlignment),
-                            style: TextStyle(color: previewColor(headerColor), fontSize: 12, height: 1.45),
+                            style: TextStyle(color: previewColor(headerColor), fontSize: 12, height: 1.45, fontWeight: headerBold ? FontWeight.bold : FontWeight.normal),
                           ),
                           const Divider(color: Colors.black45),
                           Text('رقم الفاتورة: ١٢٣٤', textAlign: TextAlign.right,
@@ -16220,7 +16228,7 @@ class _HomePageState extends State<HomePage> {
               icon: const Icon(Icons.save),
               label: const Text('حفظ إعدادات الفواتير'),
               onPressed: () async {
-                settings['invoicePrintHeader'] = {'content': headerController.text, 'alignment': headerAlignment, 'color': headerColor};
+                settings['invoicePrintHeader'] = {'content': headerController.text, 'alignment': headerAlignment, 'color': headerColor, 'bold': headerBold};
                 settings['invoicePrintEnding'] = {'content': footerController.text, 'fontSize': 10.0, 'alignment': footerAlignment, 'color': footerColor};
                 settings['invoiceFontSizes'] = {...fontValues, 'footer': 10.0};
                 settings['invoicePrintBody'] = {'color': bodyColor, 'bold': bodyBold};
