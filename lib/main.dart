@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io' show File;
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' as crypt;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -59,7 +58,7 @@ class ResponsiveDataTable extends StatelessWidget {
   final int? sortColumnIndex;
   final bool sortAscending;
   final bool showCheckboxColumn;
-  final MaterialStateProperty<Color?>? headingRowColor;
+  final WidgetStateProperty<Color?>? headingRowColor;
   final double columnSpacing;
 
   @override
@@ -118,14 +117,6 @@ const String _licenseStorageKey = 'business_account_permanent_license_v1';
 const String _licenseAppId = 'business_accounting_system';
 const FlutterSecureStorage _licenseSecureStorage = FlutterSecureStorage();
 final ValueNotifier<bool> permanentLicenseActive = ValueNotifier<bool>(false);
-
-String _decodeBase64UrlText(String value) {
-  final normalized = value.padRight(
-    value.length + ((4 - value.length % 4) % 4),
-    '=',
-  );
-  return utf8.decode(base64Url.decode(normalized));
-}
 
 List<int> _decodeBase64UrlBytes(String value) {
   final normalized = value.padRight(
@@ -242,18 +233,12 @@ class AuthGate extends StatefulWidget {
 
 class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   bool _loading = true;
-  bool _configured = false;
   bool _unlocked = false;
   DateTime? _backgroundAt;
   Timer? _idleTimer;
   final _user = TextEditingController();
   final _pass = TextEditingController();
-  final _managerName = TextEditingController(text: 'admin');
-  final _managerPass = TextEditingController();
-  final _managerPass2 = TextEditingController();
   final _licenseInput = TextEditingController();
-  bool _showManagerPass = false;
-  bool _showManagerPass2 = false;
   bool _showLoginPass = false;
   bool _rememberLogin = false;
   String _deviceId = '';
@@ -313,7 +298,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         : null;
     if (!mounted) return;
     setState(() {
-      _configured = accounts.isNotEmpty;
       _user.text = savedUsername;
       _pass.text = savedPassword ?? '';
       _rememberLogin = rememberLogin;
@@ -387,50 +371,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         () => _licenseMessage =
             'تم نسخ معرّف الجهاز. أرسله لمسؤول إصدار التراخيص.',
       );
-  }
-
-  Future<void> _setupManager() async {
-    final username = _managerName.text.trim().toLowerCase();
-    final password = _managerPass.text;
-    if (username.isEmpty ||
-        password.length < 6 ||
-        password != _managerPass2.text) {
-      setState(
-        () => _error =
-            'أدخل اسم مستخدم وكلمة مرور من 6 أحرف على الأقل، وتأكد من تطابق كلمتي المرور.',
-      );
-      return;
-    }
-    final existingAccounts = await _accounts();
-    if (existingAccounts.any(
-      (account) => account['username']?.toString() == username,
-    )) {
-      if (mounted)
-        setState(() => _error = 'اسم المستخدم مستخدم مسبقاً. اختر اسماً آخر.');
-      return;
-    }
-    final salt = _newPasswordSalt();
-    await _saveAccounts([
-      ...existingAccounts,
-      {
-        'username': username,
-        'passwordSalt': salt,
-        'passwordHash': _passwordDigest(password, salt),
-        'role': 'manager',
-        'active': true,
-        'workspaceId': 'workspace_$username',
-      },
-    ]);
-    if (!mounted) return;
-    setState(() {
-      _configured = true;
-      _unlocked = true;
-      _error = '';
-    });
-    authenticatedRole.value = 'manager';
-    authenticatedUsername.value = username;
-    employeeAllowedPages.value = _pagePermissionLabels.keys.toSet();
-    _touch();
   }
 
   Future<void> _showCreateAccountOptionsDialog() async {
@@ -805,9 +745,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _idleTimer?.cancel();
     _user.dispose();
     _pass.dispose();
-    _managerName.dispose();
-    _managerPass.dispose();
-    _managerPass2.dispose();
     _licenseInput.dispose();
     super.dispose();
   }
@@ -826,7 +763,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         child: widget.child,
       );
     }
-    const setup = false;
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -845,69 +781,14 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                         const Icon(Icons.account_balance, size: 52),
                         const SizedBox(height: 12),
                         Text(
-                          setup ? 'إنشاء حساب المدير' : 'تسجيل الدخول',
+                          'تسجيل الدخول',
                           style: Theme.of(context).textTheme.titleLarge,
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          setup
-                              ? 'أنشئ حساب المدير للبدء باستخدام النظام.'
-                              : 'أدخل بيانات حسابك للمتابعة.',
+                          'أدخل بيانات حسابك للمتابعة.',
                         ),
                         const SizedBox(height: 20),
-                        if (setup) ...[
-                          TextField(
-                            controller: _managerName,
-                            decoration: _dec('اسم مستخدم المدير'),
-                            textDirection: TextDirection.ltr,
-                            textAlign: TextAlign.left,
-                            textCapitalization: TextCapitalization.none,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            smartDashesType: SmartDashesType.disabled,
-                            smartQuotesType: SmartQuotesType.disabled,
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _managerPass,
-                            obscureText: !_showManagerPass,
-                            decoration: _dec('كلمة مرور المدير').copyWith(
-                              suffixIcon: IconButton(
-                                tooltip: _showManagerPass
-                                    ? 'إخفاء كلمة المرور'
-                                    : 'إظهار كلمة المرور',
-                                onPressed: () => setState(
-                                  () => _showManagerPass = !_showManagerPass,
-                                ),
-                                icon: Icon(
-                                  _showManagerPass
-                                      ? Icons.visibility_off
-                                      : Icons.visibility,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _managerPass2,
-                            obscureText: !_showManagerPass2,
-                            decoration: _dec('تأكيد كلمة المرور').copyWith(
-                              suffixIcon: IconButton(
-                                tooltip: _showManagerPass2
-                                    ? 'إخفاء كلمة المرور'
-                                    : 'إظهار كلمة المرور',
-                                onPressed: () => setState(
-                                  () => _showManagerPass2 = !_showManagerPass2,
-                                ),
-                                icon: Icon(
-                                  _showManagerPass2
-                                      ? Icons.visibility_off
-                                      : Icons.visibility,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ] else ...[
                           TextField(
                             controller: _user,
                             decoration: _dec('اسم المستخدم'),
@@ -1014,8 +895,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-                        if (!setup)
-                          CheckboxListTile(
+                        CheckboxListTile(
                             contentPadding: EdgeInsets.zero,
                             value: _rememberLogin,
                             onChanged: (value) async {
@@ -1055,8 +935,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                         SizedBox(
                           width: double.infinity,
                           child: FilledButton(
-                            onPressed: setup ? _setupManager : _login,
-                            child: Text(setup ? 'إنشاء الحساب' : 'دخول'),
+                            onPressed: _login,
+                            child: const Text('دخول'),
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -1115,8 +995,6 @@ class UserManagementDialog extends StatefulWidget {
 class _UserManagementDialogState extends State<UserManagementDialog> {
   List<Map<String, dynamic>> _users = [];
   bool _loading = true;
-  final _username = TextEditingController();
-  final _password = TextEditingController();
 
   @override
   void initState() {
@@ -1149,55 +1027,6 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
       _accountsStorageKey,
       _users.map(jsonEncode).toList(),
     );
-  }
-
-  Future<void> _add() async {
-    final name = _username.text.trim().toLowerCase();
-    final password = _password.text;
-    if (name.isEmpty ||
-        password.length < 6 ||
-        _users.any((u) => u['username'] == name)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'تحقق من اسم المستخدم، وعدم تكراره، وأن كلمة المرور 6 أحرف على الأقل.',
-          ),
-        ),
-      );
-      return;
-    }
-    final manager = _users.firstWhere(
-      (user) =>
-          user['username']?.toString() == authenticatedUsername.value &&
-          user['role']?.toString() == 'manager',
-      orElse: () => <String, dynamic>{},
-    );
-    if (manager.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تعذر تحديد حساب المدير الحالي.')),
-      );
-      return;
-    }
-    final workspaceId =
-        manager['workspaceId']?.toString().trim().isNotEmpty == true
-        ? manager['workspaceId'].toString()
-        : 'workspace_${authenticatedUsername.value}';
-    final salt = _newPasswordSalt();
-    setState(() {
-      _users.add({
-        'username': name,
-        'passwordSalt': salt,
-        'passwordHash': _passwordDigest(password, salt),
-        'role': 'employee',
-        'active': true,
-        'managerUsername': authenticatedUsername.value,
-        'workspaceId': workspaceId,
-        'permissions': [..._defaultEmployeePages],
-      });
-      _username.clear();
-      _password.clear();
-    });
-    await _save();
   }
 
   Future<void> _changePassword(int index) async {
@@ -1305,8 +1134,6 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
 
   @override
   void dispose() {
-    _username.dispose();
-    _password.dispose();
     super.dispose();
   }
 
@@ -1346,6 +1173,11 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
                                     tooltip: 'الصلاحيات',
                                     icon: const Icon(Icons.tune),
                                     onPressed: () => _editPermissions(i),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'تغيير كلمة المرور',
+                                    icon: const Icon(Icons.lock_reset),
+                                    onPressed: () => _changePassword(i),
                                   ),
                                   IconButton(
                                     tooltip: 'ربط جهاز جديد',
@@ -3881,7 +3713,7 @@ class _HomePageState extends State<HomePage> {
         }
       }
       setState(() {
-        data[key]!.removeAt(index);
+        data[key].removeAt(index);
         _appendAudit(
           'حذف',
           key,
@@ -3901,7 +3733,7 @@ class _HomePageState extends State<HomePage> {
           _appendAudit(
             'حذف مصروف تلف مرتبط بتسوية جرد',
             'expenses',
-            recordId: linkedAdjustmentExpense!['expenseId']?.toString(),
+            recordId: linkedAdjustmentExpense['expenseId']?.toString(),
           );
         }
       });
@@ -3923,7 +3755,7 @@ class _HomePageState extends State<HomePage> {
           action: 'delete',
           section: 'expenses',
           recordId:
-              linkedAdjustmentExpense!['expenseId']?.toString() ?? removedId,
+              linkedAdjustmentExpense['expenseId']?.toString() ?? removedId,
           payload: {'deletedRecord': linkedAdjustmentExpense},
         );
       }
@@ -4517,7 +4349,7 @@ class _HomePageState extends State<HomePage> {
             ?.toString() ??
         'نقدي';
     if (sale && selectedParty == 'زبون نقدي') payment = 'نقدي';
-    partyController.text = selectedParty ?? '';
+    partyController.text = selectedParty;
     int pageIndex = 0;
     bool paidTouched = false;
     final lines = <Map<String, dynamic>>[];
@@ -4617,7 +4449,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: gold.withOpacity(.55)),
+                  borderSide: BorderSide(color: gold.withValues(alpha: .55)),
                 ),
               );
 
@@ -4707,7 +4539,7 @@ class _HomePageState extends State<HomePage> {
               decoration: BoxDecoration(
                 color: cream,
                 borderRadius: BorderRadius.circular(15),
-                border: Border.all(color: gold.withOpacity(.55)),
+                border: Border.all(color: gold.withValues(alpha: .55)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -4960,7 +4792,7 @@ class _HomePageState extends State<HomePage> {
                         decoration: BoxDecoration(
                           color: cream,
                           borderRadius: BorderRadius.circular(13),
-                          border: Border.all(color: gold.withOpacity(.65)),
+                          border: Border.all(color: gold.withValues(alpha: .65)),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5129,7 +4961,7 @@ class _HomePageState extends State<HomePage> {
                                       vertical: 11,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: gold.withOpacity(.12),
+                                      color: gold.withValues(alpha: .12),
                                       borderRadius: BorderRadius.circular(9),
                                     ),
                                     child: Text(
@@ -5238,7 +5070,7 @@ class _HomePageState extends State<HomePage> {
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(13),
-                          border: Border.all(color: gold.withOpacity(.55)),
+                          border: Border.all(color: gold.withValues(alpha: .55)),
                         ),
                         child: Column(
                           children: [
@@ -5265,7 +5097,7 @@ class _HomePageState extends State<HomePage> {
                                   horizontal: 8,
                                   vertical: 8,
                                 ),
-                                color: gold.withOpacity(.10),
+                                color: gold.withValues(alpha: .10),
                                 child: const Row(
                                   children: [
                                     Expanded(
@@ -5334,7 +5166,7 @@ class _HomePageState extends State<HomePage> {
                                   decoration: BoxDecoration(
                                     border: Border(
                                       bottom: BorderSide(
-                                        color: gold.withOpacity(.2),
+                                        color: gold.withValues(alpha: .2),
                                       ),
                                     ),
                                   ),
@@ -5544,7 +5376,7 @@ class _HomePageState extends State<HomePage> {
                                 vertical: 12,
                               ),
                               decoration: BoxDecoration(
-                                color: gold.withOpacity(.13),
+                                color: gold.withValues(alpha: .13),
                                 borderRadius: const BorderRadius.vertical(
                                   bottom: Radius.circular(12),
                                 ),
@@ -8469,8 +8301,7 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     try {
-      final prefs = await SharedPreferences.getInstance();
-      // النسخة الاحتياطية تخص الحساب الحالي فقط ولا تتضمن حسابات الدخول الأخرى.
+        // النسخة الاحتياطية تخص الحساب الحالي فقط ولا تتضمن حسابات الدخول الأخرى.
       // لا تُصدّر رخصة الجهاز أو تاريخ التجربة لأنهما مرتبطان بالجهاز.
       final payload = <String, dynamic>{
         'app': 'business_accounting_system',
@@ -8716,7 +8547,7 @@ class _HomePageState extends State<HomePage> {
     return Card(
       child: ListTile(
         leading: CircleAvatar(
-          backgroundColor: const Color(0xFFB89550).withOpacity(.15),
+          backgroundColor: const Color(0xFFB89550).withValues(alpha: .15),
           child: Icon(icon, color: const Color(0xFF947333)),
         ),
         title: Text(title),
@@ -10209,7 +10040,7 @@ class _HomePageState extends State<HomePage> {
               children: [
                 CircleAvatar(
                   radius: 19,
-                  backgroundColor: color.withOpacity(.12),
+                  backgroundColor: color.withValues(alpha: .12),
                   child: Icon(icon, color: color, size: 20),
                 ),
                 const SizedBox(height: 7),
@@ -10355,7 +10186,7 @@ class _HomePageState extends State<HomePage> {
                   selected: selected,
                   onSelected: (_) =>
                       setState(() => inventoryTypeFilter = option),
-                  selectedColor: const Color(0xFF947333).withOpacity(.20),
+                  selectedColor: const Color(0xFF947333).withValues(alpha: .20),
                   labelStyle: TextStyle(
                     color: selected ? const Color(0xFF947333) : null,
                     fontWeight: selected ? FontWeight.bold : FontWeight.w500,
@@ -10434,8 +10265,8 @@ class _HomePageState extends State<HomePage> {
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: ResponsiveDataTable(
-                        headingRowColor: MaterialStateProperty.all(
-                          Theme.of(context).colorScheme.surfaceVariant,
+                        headingRowColor: WidgetStateProperty.all(
+                          Theme.of(context).colorScheme.surfaceContainerHighest,
                         ),
                         columnSpacing: 22,
                         columns: const [
@@ -10482,7 +10313,7 @@ class _HomePageState extends State<HomePage> {
                                   decoration: BoxDecoration(
                                     color:
                                         (available ? Colors.green : Colors.red)
-                                            .withOpacity(.10),
+                                            .withValues(alpha: .10),
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Text(
@@ -11516,14 +11347,6 @@ class _HomePageState extends State<HomePage> {
 
   List<String> reportLines(String id, DateTime start, DateTime end) {
     final lines = <String>[];
-    double sumPaid(List<Map<String, dynamic>> rows) => rows.fold<double>(
-      0,
-      (a, r) =>
-          a +
-          (r.containsKey('paidAmount')
-              ? n(r['paidAmount'])
-              : (r['payment'] == 'آجل' ? 0 : n(r['total']))),
-    );
     bool inRange(Map<String, dynamic> row) {
       final d = rowDate(row);
       if (d == null) return false;
@@ -12985,7 +12808,6 @@ class _HomePageState extends State<HomePage> {
               0,
               (sum, row) => sum + n(row['total']),
             );
-            final total = filteredTotal;
             final cashTotal = rows
                 .where((row) => row['payment'] != 'آجل')
                 .fold<double>(0, (sum, row) => sum + n(row['total']));
@@ -13080,7 +12902,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
-                    value: paymentFilter,
+                    initialValue: paymentFilter,
                     decoration: const InputDecoration(
                       labelText: 'نوع الدفع',
                       border: OutlineInputBorder(),
@@ -13095,7 +12917,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
-                    value: salesTypeFilter,
+                    initialValue: salesTypeFilter,
                     decoration: const InputDecoration(
                       labelText: 'تصفية حسب نوع المادة',
                       border: OutlineInputBorder(),
@@ -14315,7 +14137,7 @@ class _HomePageState extends State<HomePage> {
                       ),
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
-                        value: purchasePaymentFilter,
+                        initialValue: purchasePaymentFilter,
                         decoration: const InputDecoration(
                           labelText: 'طريقة الدفع',
                           border: OutlineInputBorder(),
@@ -14333,7 +14155,7 @@ class _HomePageState extends State<HomePage> {
                       ),
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
-                        value: purchaseTypeFilter,
+                        initialValue: purchaseTypeFilter,
                         decoration: const InputDecoration(
                           labelText: 'تصفية حسب نوع المادة',
                           border: OutlineInputBorder(),
@@ -14460,7 +14282,7 @@ class _HomePageState extends State<HomePage> {
                       ),
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
-                        value: expensePaymentFilter,
+                        initialValue: expensePaymentFilter,
                         decoration: const InputDecoration(
                           labelText: 'طريقة الدفع',
                           border: OutlineInputBorder(),
@@ -15399,7 +15221,7 @@ class _HomePageState extends State<HomePage> {
 
     Widget colorDropdown(String value, ValueChanged<String?> onChanged) =>
         DropdownButtonFormField<String>(
-          value: value,
+          initialValue: value,
           decoration: const InputDecoration(
             labelText: 'لون النص',
             border: OutlineInputBorder(),
@@ -15436,7 +15258,7 @@ class _HomePageState extends State<HomePage> {
 
     Widget alignmentDropdown(String value, ValueChanged<String?> onChanged) =>
         DropdownButtonFormField<String>(
-          value: value,
+          initialValue: value,
           decoration: const InputDecoration(
             labelText: 'المحاذاة',
             border: OutlineInputBorder(),
@@ -15654,7 +15476,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
-                    value: invoiceDefaultPrintFormat,
+                    initialValue: invoiceDefaultPrintFormat,
                     decoration: const InputDecoration(
                       labelText: 'صيغة الطباعة الافتراضية للفاتورة',
                       border: OutlineInputBorder(),
@@ -15724,7 +15546,7 @@ class _HomePageState extends State<HomePage> {
                   }),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<int>(
-                    value: invoicePaperWidth,
+                    initialValue: invoicePaperWidth,
                     decoration: const InputDecoration(
                       labelText: 'عرض رول الطابعة',
                       border: OutlineInputBorder(),
@@ -16030,7 +15852,7 @@ class _HomePageState extends State<HomePage> {
         displayColorFromHex(draft[key], fallback: fallback);
 
     String hexFor(Color color) =>
-        '#${color.value.toRadixString(16).substring(2).toUpperCase()}';
+        '#${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
 
     await showDialog<void>(
       context: context,
