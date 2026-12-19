@@ -743,7 +743,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.resumed) {
       final at = _backgroundAt;
       _backgroundAt = null;
-      if (autoLockEnabled.value && at != null &&
+      if (autoLockEnabled.value &&
+          at != null &&
           DateTime.now().difference(at) >= _sessionIdleLimit)
         _lock();
       else
@@ -16211,9 +16212,11 @@ class _HomePageState extends State<HomePage> {
                 builder: (context, enabled, child) => SwitchListTile(
                   secondary: const Icon(Icons.security),
                   title: const Text('القفل التلقائي بعد 5 دقائق'),
-                  subtitle: Text(enabled
-                      ? 'مفعّل: يُقفل التطبيق بعد 5 دقائق من عدم الاستخدام'
-                      : 'معطّل: لن يُقفل التطبيق تلقائياً بسبب عدم الاستخدام'),
+                  subtitle: Text(
+                    enabled
+                        ? 'مفعّل: يُقفل التطبيق بعد 5 دقائق من عدم الاستخدام'
+                        : 'معطّل: لن يُقفل التطبيق تلقائياً بسبب عدم الاستخدام',
+                  ),
                   value: enabled,
                   onChanged: (value) async {
                     final prefs = await SharedPreferences.getInstance();
@@ -16890,14 +16893,16 @@ class _HomePageState extends State<HomePage> {
                         child: ListView(
                           children: [
                             // عناصر التنقل وخيارات أسفل القائمة تتحرك جميعها ضمن تمرير واحد.
-                            ...drawerPageOrder.where(hasPagePermission).map(
-                              (pageIndex) => ListTile(
-                                selected: tab == pageIndex,
-                                leading: Icon(pageIcons[pageIndex]),
-                                title: Text(pageNames[pageIndex]),
-                                onTap: () => changeTab(pageIndex),
-                              ),
-                            ),
+                            ...drawerPageOrder
+                                .where(hasPagePermission)
+                                .map(
+                                  (pageIndex) => ListTile(
+                                    selected: tab == pageIndex,
+                                    leading: Icon(pageIcons[pageIndex]),
+                                    title: Text(pageNames[pageIndex]),
+                                    onTap: () => changeTab(pageIndex),
+                                  ),
+                                ),
                             ValueListenableBuilder<bool>(
                               valueListenable: permanentLicenseActive,
                               builder: (context, isActive, child) => isActive
@@ -16911,7 +16916,10 @@ class _HomePageState extends State<HomePage> {
                                     ),
                             ),
                             ListTile(
-                              leading: const Icon(Icons.logout, color: Colors.red),
+                              leading: const Icon(
+                                Icons.logout,
+                                color: Colors.red,
+                              ),
                               title: const Text(
                                 'تسجيل الخروج',
                                 style: TextStyle(color: Colors.red),
