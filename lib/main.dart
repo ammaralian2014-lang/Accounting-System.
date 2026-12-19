@@ -15576,6 +15576,24 @@ class _HomePageState extends State<HomePage> {
           initial: (settings['storeAddress'] ?? '').toString(),
           required: false,
         ),
+        FormInput(
+          'storeCommercialRegister',
+          'السجل التجاري',
+          initial: (settings['storeCommercialRegister'] ?? '').toString(),
+          required: false,
+        ),
+        FormInput(
+          'storeTaxNumber',
+          'الرقم الضريبي',
+          initial: (settings['storeTaxNumber'] ?? '').toString(),
+          required: false,
+        ),
+        FormInput(
+          'storeOtherDetails',
+          'بيانات أخرى',
+          initial: (settings['storeOtherDetails'] ?? '').toString(),
+          required: false,
+        ),
       ],
     );
     if (value == null) return;
@@ -15584,6 +15602,9 @@ class _HomePageState extends State<HomePage> {
         : value['storeName']!.trim();
     settings['storePhone'] = value['storePhone']!.trim();
     settings['storeAddress'] = value['storeAddress']!.trim();
+    settings['storeCommercialRegister'] = value['storeCommercialRegister']!.trim();
+    settings['storeTaxNumber'] = value['storeTaxNumber']!.trim();
+    settings['storeOtherDetails'] = value['storeOtherDetails']!.trim();
     await saveData();
     if (mounted) setState(() {});
     msg('تم حفظ بيانات النشاط التجاري');
