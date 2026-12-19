@@ -9520,9 +9520,9 @@ class _HomePageState extends State<HomePage> {
         : <String, dynamic>{};
     final invoiceHeaderText = invoiceTokenText(
       (invoiceHeader['content'] ??
-              '{اسم النشاط التجاري}\\nالهاتف: {الهاتف}\\nالعنوان: {العنوان}\\nالسجل التجاري: {السجل التجاري}\\nالرقم الضريبي: {الرقم الضريبي}\\n{بيانات أخرى}')
+              '{اسم النشاط التجاري}\nالهاتف: {الهاتف}\nالعنوان: {العنوان}\nالسجل التجاري: {السجل التجاري}\nالرقم الضريبي: {الرقم الضريبي}\n{بيانات أخرى}')
           .toString(),
-    ).split('\\n').where((line) => line.trim().isNotEmpty).join('\\n');
+    ).split('\n').where((line) => line.trim().isNotEmpty).join('\n');
     final invoiceHeaderSize = a4Pdf
         ? a4FontSize
         : ((invoiceHeader['fontSize'] as num?)?.toDouble() ?? smallSize)
@@ -16117,7 +16117,7 @@ class _HomePageState extends State<HomePage> {
             ),
             FilledButton.icon(
               icon: const Icon(Icons.save),
-              label: const Text('حفظ إعدادات التقارير'),
+              label: const Text('حفظ إعدادات الفواتير'),
               onPressed: () async {
                 double readSize(String key, double fallback) =>
                     double.tryParse(sizeControllers[key]!.text)
