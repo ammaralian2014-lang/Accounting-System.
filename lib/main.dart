@@ -201,8 +201,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   bool _showManagerPass2 = false;
   bool _showLoginPass = false;
   bool _rememberLogin = false;
-  bool _showCreateAccountOptions = false;
-  String _newAccountRole = 'manager';
   String _deviceId = '';
   bool _activating = false;
   String _licenseMessage = '';
@@ -326,7 +324,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _touch();
   }
 
-  Future<void> _showCreateAccountDialog(String role) async {
+  Future<void> _showCreateManagerAccountDialog() async {
     final usernameController = TextEditingController();
     final passwordController = TextEditingController();
     final confirmController = TextEditingController();
@@ -336,7 +334,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       builder: (dialogContext) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          title: Text(role == 'manager' ? 'إنشاء حساب مدير' : 'إنشاء حساب موظف'),
+          title: const Text('إنشاء حساب مدير جديد'),
           content: Form(
             key: formKey,
             child: Column(
@@ -365,11 +363,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                   decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور'),
                   validator: (value) => value != passwordController.text ? 'كلمتا المرور غير متطابقتين' : null,
                 ),
-                if (role == 'employee')
-                  const Padding(
-                    padding: EdgeInsets.only(top: 10),
-                    child: Text('بعد إنشاء الحساب، اطلب من مدير النشاط الموافقة على ربط جهازك عبر المزامنة.', style: TextStyle(fontSize: 12)),
-                  ),
               ],
             ),
           ),
@@ -403,20 +396,16 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         'username': username,
         'passwordSalt': salt,
         'passwordHash': _passwordDigest(created['password']!, salt),
-        'role': role,
+        'role': 'manager',
         'active': true,
-        if (role == 'manager') 'workspaceId': 'workspace_$username',
-        if (role == 'employee') 'permissions': [..._defaultEmployeePages],
+        'workspaceId': 'workspace_$username',
       };
       await _saveAccounts([...accounts, account]);
       if (mounted) {
         setState(() {
           _user.text = username;
           _pass.clear();
-          _error = role == 'manager'
-              ? 'تم إنشاء حساب المدير. أدخل كلمة المرور لتسجيل الدخول.'
-              : 'تم إنشاء حساب الموظف. بعد تسجيل الدخول اطلب من المدير الموافقة على ربط جهازك.';
-          _showCreateAccountOptions = false;
+          _error = 'تم إنشاء حساب المدير. أدخل كلمة المرور لتسجيل الدخول.';
         });
       }
     }
@@ -603,35 +592,15 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           SizedBox(width: double.infinity, child: FilledButton(onPressed: setup ? _setupManager : _login, child: Text(setup ? 'إنشاء الحساب' : 'دخول'))),
           const SizedBox(height: 8),
           TextButton(
-            onPressed: () => setState(() => _showCreateAccountOptions = !_showCreateAccountOptions),
+            onPressed: () => _showCreateManagerAccountDialog(),
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               visualDensity: VisualDensity.compact,
             ),
-            child: const Text('إنشاء حساب جديد', style: TextStyle(fontSize: 12)),
+            child: const Text('إنشاء حساب مدير جديد', style: TextStyle(fontSize: 12)),
           ),
-          if (_showCreateAccountOptions) ...[
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.center,
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 14,
-                children: [
-                  TextButton(
-                    onPressed: () => _showCreateAccountDialog('manager'),
-                    child: const Text('إنشاء حساب مدير', style: TextStyle(fontSize: 12)),
-                  ),
-                  TextButton(
-                    onPressed: () => _showCreateAccountDialog('employee'),
-                    child: const Text('إنشاء حساب موظف', style: TextStyle(fontSize: 12)),
-                  ),
-                ],
-              ),
-            ),
-          ],
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
@@ -674,8 +643,33 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
     if (name.isEmpty || password.length < 6 || _users.any((u) => u['username'] == name)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تحقق من اسم المستخدم، وعدم تكراره، وأن كلمة المرور 6 أحرف على الأقل.'))); return;
     }
+    final manager = _users.firstWhere(
+      (user) => user['username']?.toString() == authenticatedUsername.value &&
+          user['role']?.toString() == 'manager',
+      orElse: () => <String, dynamic>{},
+    );
+    if (manager.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تحديد حساب المدير الحالي.')));
+      return;
+    }
+    final workspaceId = manager['workspaceId']?.toString().trim().isNotEmpty == true
+        ? manager['workspaceId'].toString()
+        : 'workspace_${authenticatedUsername.value}';
     final salt = _newPasswordSalt();
-    setState(() { _users.add({'username': name, 'passwordSalt': salt, 'passwordHash': _passwordDigest(password, salt), 'role': 'employee', 'active': true, 'permissions': [..._defaultEmployeePages]}); _username.clear(); _password.clear(); });
+    setState(() {
+      _users.add({
+        'username': name,
+        'passwordSalt': salt,
+        'passwordHash': _passwordDigest(password, salt),
+        'role': 'employee',
+        'active': true,
+        'managerUsername': authenticatedUsername.value,
+        'workspaceId': workspaceId,
+        'permissions': [..._defaultEmployeePages],
+      });
+      _username.clear();
+      _password.clear();
+    });
     await _save();
   }
   Future<void> _changePassword(int index) async {
