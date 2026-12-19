@@ -16566,6 +16566,8 @@ class _HomePageState extends State<HomePage> {
               child: const Text('إلغاء'),
             ),
             FilledButton.icon(
+              icon: const Icon(Icons.save),
+              label: const Text('حفظ إعدادات التقارير'),
               onPressed: () async {
                 settings['reportPrintHeader'] = {
                   'content': headerController.text,
