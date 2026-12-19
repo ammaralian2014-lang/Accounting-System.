@@ -9181,11 +9181,6 @@ class _HomePageState extends State<HomePage> {
         ? Map<String, dynamic>.from(settings['invoiceA4Style'] as Map)
         : <String, dynamic>{};
     final a4Alignment = (a4Style['alignment'] ?? 'يمين').toString();
-    final a4TextAlign = a4Alignment == 'يسار'
-        ? pw.TextAlign.left
-        : a4Alignment == 'وسط'
-        ? pw.TextAlign.center
-        : pw.TextAlign.right;
     final a4CrossAlignment = a4Alignment == 'وسط'
         ? pw.CrossAxisAlignment.center
         : pw.CrossAxisAlignment.stretch;
@@ -9197,8 +9192,6 @@ class _HomePageState extends State<HomePage> {
       '#',
       '',
     );
-    final a4TextColor = PdfColor.fromInt(int.parse('FF$a4ColorHex', radix: 16));
-    final a4Weight = a4Bold ? pw.FontWeight.bold : pw.FontWeight.normal;
     final margin = a4Pdf ? 24.0 : (compact ? 4.0 : 6.0);
     final invoiceFonts = settings['invoiceFontSizes'] is Map
         ? Map<String, dynamic>.from(settings['invoiceFontSizes'] as Map)
