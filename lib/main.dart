@@ -15556,6 +15556,41 @@ class _HomePageState extends State<HomePage> {
     msg('تم حفظ تصنيفات الأصناف المخصصة.');
   }
 
+  Future<void> editInvoiceFontSettings() async {
+    if (!hasPagePermission(16)) {
+      msg('ليس لديك صلاحية لتنفيذ هذه العملية');
+      return;
+    }
+    final current = settings['invoiceFontSizes'] is Map
+        ? Map<String, dynamic>.from(settings['invoiceFontSizes'] as Map)
+        : <String, dynamic>{};
+    final value = await form(
+      title: 'إعدادات خطوط الفاتورة',
+      fields: [
+        FormInput('storeTitle', 'حجم خط اسم المتجر', numeric: true, initial: (current['storeTitle'] ?? 15).toString()),
+        FormInput('header', 'حجم خط بيانات المتجر', numeric: true, initial: (current['header'] ?? 8.5).toString()),
+        FormInput('details', 'حجم خط معلومات الفاتورة', numeric: true, initial: (current['details'] ?? 8.5).toString()),
+        FormInput('table', 'حجم خط جدول الأصناف', numeric: true, initial: (current['table'] ?? 7.5).toString()),
+        FormInput('totals', 'حجم خط الإجماليات', numeric: true, initial: (current['totals'] ?? 8.5).toString()),
+        FormInput('footer', 'حجم خط نهاية الفاتورة', numeric: true, initial: (current['footer'] ?? 10).toString()),
+      ],
+    );
+    if (value == null) return;
+    double readSize(String key, double fallback) =>
+        double.tryParse(value[key] ?? '')?.clamp(5.0, 24.0).toDouble() ?? fallback;
+    settings['invoiceFontSizes'] = {
+      'storeTitle': readSize('storeTitle', 15),
+      'header': readSize('header', 8.5),
+      'details': readSize('details', 8.5),
+      'table': readSize('table', 7.5),
+      'totals': readSize('totals', 8.5),
+      'footer': readSize('footer', 10),
+    };
+    await saveData();
+    if (mounted) setState(() {});
+    msg('تم حفظ أحجام خطوط الفاتورة');
+  }
+
   Future<void> editStoreDetails() async {
     if (!hasPagePermission(16)) {
       msg('ليس لديك صلاحية لتنفيذ هذه العملية');
@@ -16765,6 +16800,12 @@ class _HomePageState extends State<HomePage> {
                 ),
                 trailing: const Icon(Icons.storefront),
                 onTap: editStoreDetails,
+              ),
+              ListTile(
+                title: const Text('إعدادات خطوط الفاتورة'),
+                subtitle: const Text('التحكم بأحجام الخطوط في المعاينة والطباعة'),
+                trailing: const Icon(Icons.text_fields),
+                onTap: editInvoiceFontSettings,
               ),
               ListTile(
                 title: const Text('تنسيق الطباعة'),
