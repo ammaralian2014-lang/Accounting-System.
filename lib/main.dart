@@ -9187,8 +9187,6 @@ class _HomePageState extends State<HomePage> {
     final a4LineSpacing = ((a4Style['lineSpacing'] as num?)?.toDouble() ?? 1.0)
         .clamp(0.0, 6.0)
         .toDouble();
-    final a4Bold = a4Style['bold'] == true;
-    final a4ColorHex = (a4Style['color'] ?? '#222222').toString().replaceFirst(
       '#',
       '',
     );
