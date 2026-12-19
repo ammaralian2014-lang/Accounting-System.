@@ -4884,8 +4884,9 @@ class _HomePageState extends State<HomePage> {
                                   final matchedItem = findItemByBarcode(code);
                                   if (matchedItem != null) {
                                     final choice = invoiceChoice(matchedItem);
-                                    if (items.any((entry) =>
-                                        invoiceChoice(entry) == choice)) {
+                                    if (items.any(
+                                      (entry) => invoiceChoice(entry) == choice,
+                                    )) {
                                       Navigator.pop(pickerContext, choice);
                                       return;
                                     }
@@ -7930,8 +7931,9 @@ class _HomePageState extends State<HomePage> {
     }
     final barcode = (v['barcode'] ?? '').trim();
     if (barcode.isNotEmpty &&
-        data['items']!.any((e) =>
-            (e['barcode'] ?? '').toString().trim() == barcode)) {
+        data['items']!.any(
+          (e) => (e['barcode'] ?? '').toString().trim() == barcode,
+        )) {
       msg('هذا الباركود مرتبط بصنف آخر');
       return;
     }
@@ -8031,9 +8033,11 @@ class _HomePageState extends State<HomePage> {
     final newName = (v['name'] ?? '').trim();
     final newBarcode = (v['barcode'] ?? '').trim();
     if (newBarcode.isNotEmpty &&
-        data['items']!.any((e) =>
-            !identical(e, item) &&
-            (e['barcode'] ?? '').toString().trim() == newBarcode)) {
+        data['items']!.any(
+          (e) =>
+              !identical(e, item) &&
+              (e['barcode'] ?? '').toString().trim() == newBarcode,
+        )) {
       msg('هذا الباركود مرتبط بصنف آخر');
       return;
     }
