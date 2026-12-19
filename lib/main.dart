@@ -12281,7 +12281,7 @@ class _HomePageState extends State<HomePage> {
         .where((row) => row['isStockIssue'] != true)
         .fold<double>(0, (sum, row) => sum + n(row['amount']));
     final hasOpening = opening != null;
-    final openingCapital = hasOpening ? n(opening!['capital']) : 0.0;
+    final openingCapital = hasOpening ? n(opening['capital']) : 0.0;
     final currentCapital = operatingCapital;
     final currentInventory = currentStockValue;
     final currentCash = cashBalance;
@@ -12297,7 +12297,7 @@ class _HomePageState extends State<HomePage> {
       'الديون لنا: ${money(currentReceivables)}',
       'الديون علينا: ${money(currentPayables)}',
       'رأس المال الحالي: ${money(currentCapital)}',
-      'رأس المال السابق (بداية الفترة): ${hasOpening ? money(openingCapital) + ' — لقطة ' + dateOnly(rowDate(opening!)!).toIso8601String().substring(0, 10) : 'غير متوفر'}',
+      'رأس المال السابق (بداية الفترة): ${hasOpening ? money(openingCapital) + ' — لقطة ' + dateOnly(rowDate(opening)!).toIso8601String().substring(0, 10) : 'غير متوفر'}',
       'مقدار التغير: ${capitalChange == null ? 'غير متوفر' : money(capitalChange)}',
       'السحب الشخصي خلال الفترة: ${money(withdrawalTotal)}',
       'المصاريف التشغيلية خلال الفترة: ${money(operatingExpenses)}',
