@@ -9430,7 +9430,8 @@ class _HomePageState extends State<HomePage> {
   }) async {
     final connection = settings['invoicePrinterType']?.toString() ?? 'network';
     final address = settings['invoicePrinterAddress']?.toString().trim() ?? '';
-    final paperSetting = paperSize ?? settings['invoicePaperSize']?.toString() ?? '';
+    final paperSetting =
+        paperSize ?? settings['invoicePaperSize']?.toString() ?? '';
     final paperWidth = paperSetting == '58' || paperSetting == '80'
         ? paperSetting
         : (settings['invoicePaperWidth']?.toString() == '58' ? '58' : '80');
@@ -9593,10 +9594,8 @@ class _HomePageState extends State<HomePage> {
                 '58 mm': formatFor('58'),
                 '80 mm': formatFor('80'),
               },
-              build: (_) => buildSalesInvoicePdf(
-                invoice,
-                paperSize: selectedPaper,
-              ),
+              build: (_) =>
+                  buildSalesInvoicePdf(invoice, paperSize: selectedPaper),
               allowPrinting: false,
               allowSharing: true,
               canChangeOrientation: true,
