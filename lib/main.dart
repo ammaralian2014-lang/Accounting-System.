@@ -332,6 +332,49 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _touch();
   }
 
+  Future<void> _showCreateEmployeeAccountDialog() async {
+    final u = TextEditingController(), p = TextEditingController(), c = TextEditingController();
+    final key = GlobalKey<FormState>();
+    final created = await showDialog<Map<String,String>>(context: context, builder: (ctx) => Directionality(
+      textDirection: TextDirection.rtl,
+      child: AlertDialog(title: const Text('إنشاء حساب موظف'),
+        content: Form(key: key, child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextFormField(controller: u, decoration: const InputDecoration(labelText: 'اسم المستخدم'), textDirection: TextDirection.ltr,
+            autocorrect: false, enableSuggestions: false, validator: (v) => v == null || v.trim().isEmpty ? 'أدخل اسم المستخدم' : null),
+          const SizedBox(height: 10),
+          TextFormField(controller: p, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور'),
+            validator: (v) => v == null || v.length < 6 ? 'كلمة المرور 6 أحرف على الأقل' : null),
+          const SizedBox(height: 10),
+          TextFormField(controller: c, obscureText: true, decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور'),
+            validator: (v) => v != p.text ? 'كلمتا المرور غير متطابقتين' : null),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(onPressed: () { if (key.currentState?.validate() == true) Navigator.pop(ctx, {'u':u.text.trim().toLowerCase(),'p':p.text}); }, child: const Text('إنشاء الحساب'))],
+      )));
+    if (created != null) {
+      final username=created['u']!, accounts=await _accounts();
+      if (accounts.any((a)=>a['username']?.toString().toLowerCase()==username)) {
+        if (mounted) setState(()=>_error='اسم المستخدم مستخدم على هذا الجهاز.');
+      } else {
+        final salt=_newPasswordSalt(), random=math.Random.secure();
+        final accountId=base64Url.encode(List<int>.generate(24,(_)=>random.nextInt(256))).replaceAll('=','');
+        await _saveAccounts([...accounts, {'username':username,'passwordSalt':salt,'passwordHash':_passwordDigest(created['p']!,salt),
+          'role':'employee','active':true,'accountId':accountId,'permissions':[..._defaultEmployeePages],'enrollmentPending':true}]);
+        final prefs=await SharedPreferences.getInstance();
+        await prefs.setString(_savedLoginUsernameKey,username);
+        await prefs.setBool(_rememberLoginKey,false);
+        await _licenseSecureStorage.delete(key:_savedLoginPasswordKey);
+        if (mounted) {
+          setState(()=>_unlocked=true);
+          authenticatedRole.value='employee'; authenticatedUsername.value=username;
+          employeeAllowedPages.value={..._defaultEmployeePages}; _touch();
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم إنشاء الحساب. اتصل بجهاز المدير ليعتمد انضمامك إلى الشركة.')));
+        }
+      }
+    }
+    u.dispose(); p.dispose(); c.dispose();
+  }
+
   Future<void> _showCreateManagerAccountDialog() async {
     final usernameController = TextEditingController();
     final passwordController = TextEditingController();
@@ -600,6 +643,12 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           SizedBox(width: double.infinity, child: FilledButton(onPressed: setup ? _setupManager : _login, child: Text(setup ? 'إنشاء الحساب' : 'دخول'))),
           const SizedBox(height: 8),
           TextButton(
+            onPressed: () => _showCreateEmployeeAccountDialog(),
+            style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap, visualDensity: VisualDensity.compact),
+            child: const Text('إنشاء حساب موظف', style: TextStyle(fontSize: 12)),
+          ),
+          const SizedBox(height: 4),
+          TextButton(
             onPressed: () => _showCreateManagerAccountDialog(),
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -716,7 +765,7 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
   @override
   Widget build(BuildContext context) {
     if (authenticatedRole.value != 'manager') return const AlertDialog(content: Text('هذه الصلاحية متاحة للمدير فقط.'));
-    return AlertDialog(title: const Text('إدارة حسابات الموظفين'), content: SizedBox(width: MediaQuery.sizeOf(context).width * 0.78, child: _loading ? const Center(child: CircularProgressIndicator()) : SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+    return AlertDialog(title: const Text('إدارة الموظفين المعتمدين'), content: SizedBox(width: MediaQuery.sizeOf(context).width * 0.78, child: _loading ? const Center(child: CircularProgressIndicator()) : SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
       ..._users.asMap().entries.map((entry) {
         final i = entry.key;
         final u = entry.value;
@@ -727,13 +776,13 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
           subtitle: Text('${u['role'] == 'manager' ? 'مدير' : 'موظف'} • ${u['active'] == false ? 'معطّل' : 'نشط'}'),
           trailing: u['role'] == 'manager' ? null : Wrap(children: [
             IconButton(tooltip: 'الصلاحيات', icon: const Icon(Icons.tune), onPressed: () => _editPermissions(i)),
-            IconButton(tooltip: 'تغيير كلمة المرور', icon: const Icon(Icons.password), onPressed: () => _changePassword(i)),
             IconButton(tooltip: u['active'] == false ? 'تفعيل الحساب' : 'تعطيل الحساب', icon: Icon(u['active'] == false ? Icons.person_off : Icons.person), onPressed: () => _toggleActive(i)),
           ]),
         );
       }),
-      const Divider(), Align(alignment: Alignment.centerRight, child: Text('إضافة موظف', style: Theme.of(context).textTheme.titleMedium)), const SizedBox(height: 8), TextField(controller: _username, decoration: const InputDecoration(labelText: 'اسم المستخدم')), const SizedBox(height: 8), TextField(controller: _password, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور (6 أحرف على الأقل)')),
-    ]))), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق')), FilledButton(onPressed: _add, child: const Text('إضافة موظف'))]);
+      const Divider(),
+      const Align(alignment: Alignment.centerRight, child: Text('تتم إضافة الموظفين عند حضورهم بأجهزتهم والاتصال عبر البلوتوث، ثم موافقة المدير على طلب الانضمام.', style: TextStyle(fontSize: 12))),
+    ]))), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق'))]);
   }
 }
 
@@ -1559,6 +1608,7 @@ class _HomePageState extends State<HomePage> {
         await _bluetoothSync.send(event.connectionId!, {
           'type': 'hello', 'protocol': 1, 'deviceId': deviceId,
           'role': authenticatedRole.value, 'user': authenticatedUsername.value,
+          'accountId': account['accountId']?.toString(),
           'managerUsername': account['managerUsername']?.toString(),
           'workspaceId': account['workspaceId']?.toString(),
           'snapshotComplete': prefs.getBool(_syncPreferenceKey('initial_snapshot_complete')) == true,
@@ -1591,64 +1641,76 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _authorizeSyncDevice(String connectionId, String remoteId, Map<String, dynamic> hello) async {
-    final prefs = await SharedPreferences.getInstance();
-    const secureStorage = FlutterSecureStorage();
-    final trustedKey = _syncPreferenceKey('trusted_bluetooth_devices');
-    final trusted = prefs.getStringList(trustedKey) ?? <String>[];
-    final storedToken = await secureStorage.read(key: 'bluetooth_trusted_device_${Uri.encodeComponent(authenticatedUsername.value.trim().toLowerCase())}_$remoteId');
-    if (hello['role']?.toString() != 'employee') {
-      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'employeeRoleRequired'});
-      return;
+    final prefs=await SharedPreferences.getInstance();
+    const secureStorage=FlutterSecureStorage();
+    final trustedKey=_syncPreferenceKey('trusted_bluetooth_devices');
+    final trusted=prefs.getStringList(trustedKey)??<String>[];
+    final manager=await _currentLoginAccount();
+    final managerUsername=authenticatedUsername.value.trim().toLowerCase();
+    final workspace=manager['workspaceId']?.toString().trim()??'';
+    final username=hello['user']?.toString().trim().toLowerCase()??'';
+    final accountId=hello['accountId']?.toString().trim()??'';
+    final linked=hello['managerUsername']?.toString().trim().toLowerCase()??'';
+    final employeeWorkspace=hello['workspaceId']?.toString().trim()??'';
+    if(hello['role']?.toString()!='employee'||username.isEmpty||workspace.isEmpty){
+      await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':false,'reason':'invalidEmployeeAccount'});return;
     }
-    final linkedManager = hello['managerUsername']?.toString().trim().toLowerCase() ?? '';
-    final managerAccount = await _currentLoginAccount();
-    final managerWorkspace = managerAccount['workspaceId']?.toString().trim() ?? '';
-    final employeeWorkspace = hello['workspaceId']?.toString().trim() ?? '';
-    if (linkedManager.isEmpty || linkedManager != authenticatedUsername.value.trim().toLowerCase() ||
-        managerWorkspace.isEmpty || employeeWorkspace != managerWorkspace) {
-      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'managerAccountMismatch'});
-      msg('تم رفض الربط: حساب الموظف غير مرتبط بحساب المدير الحالي.');
-      return;
+    final accounts=(prefs.getStringList(_accountsStorageKey)??<String>[])
+      .map((raw){try{return Map<String,dynamic>.from(jsonDecode(raw) as Map);}catch(_){return <String,dynamic>{};}})
+      .where((e)=>e.isNotEmpty).toList();
+    final index=accounts.indexWhere((e)=>e['username']?.toString().trim().toLowerCase()==username);
+    final existing=index>=0?accounts[index]:<String,dynamic>{};
+    final enrolling=linked.isEmpty&&employeeWorkspace.isEmpty&&accountId.isNotEmpty&&hello['snapshotComplete']!=true;
+    if(existing.isNotEmpty&&(existing['role']?.toString()!='employee'||
+      (existing['managerUsername']?.toString().trim().isNotEmpty==true&&existing['managerUsername'].toString().trim().toLowerCase()!=managerUsername)||
+      (existing['accountId']?.toString().isNotEmpty==true&&existing['accountId'].toString()!=accountId))){
+      await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':false,'reason':'employeeAccountAlreadyUsed'});
+      msg('تم رفض الطلب: الحساب موجود مسبقاً أو مرتبط بشركة أخرى.');return;
     }
-    if (trusted.contains(remoteId)) {
-      if (storedToken != null && storedToken.isNotEmpty && storedToken == hello['pairingToken']) {
-        _authorizedSyncConnections[connectionId] = remoteId;
-        await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': storedToken, 'forceSnapshot': false, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString(), 'managerUsername': authenticatedUsername.value, 'businessSettings': settings});
-        if (hello['snapshotComplete'] == true) await _sendPendingSyncOperations(connectionId);
-      } else {
-        await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'invalidDeviceToken'});
-        msg('تم رفض جهاز يحمل هوية معتمدة لكن رمز أمانه غير صحيح.');
-      }
-      return;
+    if(!enrolling&&(linked!=managerUsername||employeeWorkspace!=workspace||existing.isEmpty||existing['active']==false)){
+      await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':false,'reason':'managerAccountMismatch'});
+      msg('تم رفض الربط: حساب الموظف غير مرتبط بهذه الشركة أو أنه معطّل.');return;
     }
-    if (_approvalDialogsOpen.contains(remoteId) || !mounted) return;
+    final tokenKey='bluetooth_trusted_device_${Uri.encodeComponent(managerUsername)}_$remoteId';
+    final storedToken=await secureStorage.read(key:tokenKey);
+    if(trusted.contains(remoteId)){
+      if(storedToken!=null&&storedToken.isNotEmpty&&storedToken==hello['pairingToken']&&!enrolling){
+        _authorizedSyncConnections[connectionId]=remoteId;
+        await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':true,'pairingToken':storedToken,
+          'forceSnapshot':false,'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings});
+        if(hello['snapshotComplete']==true)await _sendPendingSyncOperations(connectionId);
+      }else{
+        await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':false,'reason':'invalidDeviceToken'});
+        msg('تم رفض الجهاز: رمز أمان الجهاز غير صحيح.');
+      }return;
+    }
+    if(_approvalDialogsOpen.contains(remoteId)||!mounted)return;
     _approvalDialogsOpen.add(remoteId);
-    final approve = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('طلب ربط جهاز جديد'),
-        content: Text('الجهاز: ${hello['user'] ?? 'موظف'}\nمعرّف الجهاز: $remoteId\n\nهل تسمح لهذا الجهاز بالوصول إلى بيانات النشاط ومزامنتها؟'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('رفض')),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('موافقة وربط')),
-        ],
-      ),
-    );
+    final approve=await showDialog<bool>(context:context,barrierDismissible:false,builder:(ctx)=>AlertDialog(
+      title:Text(enrolling?'طلب انضمام موظف جديد':'طلب ربط جهاز موظف'),
+      content:Text('الموظف: $username\nمعرّف الحساب: ${accountId.isEmpty?'حساب معتمد مسبقاً':accountId}\nمعرّف الجهاز: $remoteId\n\n'
+        '${enrolling?'هل توافق على إضافة هذا الحساب إلى شركتك ومنحه صلاحية الوصول إلى بيانات النشاط؟':'هل تسمح لهذا الجهاز بالوصول إلى حساب الموظف ومزامنة البيانات؟'}'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('رفض')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('موافقة واعتماد'))]));
     _approvalDialogsOpen.remove(remoteId);
-    if (approve == true) {
-      final latest = prefs.getStringList(trustedKey) ?? <String>[];
-      if (!latest.contains(remoteId)) latest.add(remoteId);
-      await prefs.setStringList(trustedKey, latest);
-      final random = math.Random.secure();
-      final token = base64Url.encode(List<int>.generate(32, (_) => random.nextInt(256))).replaceAll('=', '');
-      await secureStorage.write(key: 'bluetooth_trusted_device_${Uri.encodeComponent(authenticatedUsername.value.trim().toLowerCase())}_$remoteId', value: token);
-      _authorizedSyncConnections[connectionId] = remoteId;
-      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': true, 'pairingToken': token, 'forceSnapshot': true, 'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString(), 'managerUsername': authenticatedUsername.value, 'businessSettings': settings});
-      msg('تم اعتماد الجهاز وربطه.');
-    } else {
-      await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false});
+    if(approve!=true){await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':false});return;}
+    if(existing.isEmpty){
+      accounts.add({'username':username,'role':'employee','active':true,'accountId':accountId,'managerUsername':managerUsername,
+        'workspaceId':workspace,'permissions':[..._defaultEmployeePages],'createdAt':DateTime.now().toUtc().toIso8601String()});
+    }else{
+      existing['managerUsername']=managerUsername;existing['workspaceId']=workspace;existing['active']=true;
+      if(accountId.isNotEmpty)existing['accountId']=accountId;
     }
+    await prefs.setStringList(_accountsStorageKey,accounts.map(jsonEncode).toList());
+    final latest=prefs.getStringList(trustedKey)??<String>[];if(!latest.contains(remoteId))latest.add(remoteId);
+    await prefs.setStringList(trustedKey,latest);
+    final random=math.Random.secure();
+    final token=base64Url.encode(List<int>.generate(32,(_)=>random.nextInt(256))).replaceAll('=','');
+    await secureStorage.write(key:tokenKey,value:token);
+    _authorizedSyncConnections[connectionId]=remoteId;
+    await _bluetoothSync.send(connectionId,{'type':'authorization','protocol':1,'approved':true,'pairingToken':token,'forceSnapshot':true,
+      'workspaceId':workspace,'managerUsername':authenticatedUsername.value,'businessSettings':settings});
+    msg(enrolling?'تم اعتماد حساب الموظف وإضافته إلى الشركة.':'تم اعتماد جهاز الموظف وربطه.');
   }
 
   Future<void> _sendInitialSnapshot(String connectionId) async {
@@ -1792,9 +1854,11 @@ class _HomePageState extends State<HomePage> {
         final account = await _currentLoginAccount();
         final expectedManager = account['managerUsername']?.toString().trim().toLowerCase() ?? '';
         final respondingManager = message['managerUsername']?.toString().trim().toLowerCase() ?? '';
-        if (expectedManager.isEmpty || respondingManager != expectedManager) {
+        final respondingWorkspace = message['workspaceId']?.toString().trim() ?? '';
+        if (respondingManager.isEmpty || respondingWorkspace.isEmpty ||
+            (expectedManager.isNotEmpty && respondingManager != expectedManager)) {
           await _bluetoothSync.send(connectionId, {'type': 'authorization', 'protocol': 1, 'approved': false, 'reason': 'managerAccountMismatch'});
-          msg('تم رفض الاتصال: الجهاز المتصل ليس جهاز المدير المرتبط بهذا الحساب.');
+          msg('تم رفض الاتصال: جهاز المدير غير صالح أو لا يطابق الشركة المرتبطة.');
           return;
         }
         const secureStorage = FlutterSecureStorage();
@@ -1819,6 +1883,8 @@ class _HomePageState extends State<HomePage> {
           final index = accounts.indexWhere((account) => account['username']?.toString().toLowerCase() == authenticatedUsername.value.trim().toLowerCase());
           if (index >= 0) {
             accounts[index]['workspaceId'] = message['workspaceId'].toString();
+            accounts[index]['managerUsername'] = respondingManager;
+            accounts[index]['enrollmentPending'] = false;
             await prefs.setStringList(_accountsStorageKey, accounts.map(jsonEncode).toList());
           }
         }
