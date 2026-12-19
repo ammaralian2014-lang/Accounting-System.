@@ -822,7 +822,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                             ),
                             onSubmitted: (_) => _login(),
                           ),
-                        ],
                         if (!permanentLicenseActive.value) ...[
                           const Divider(height: 28),
                           Row(
