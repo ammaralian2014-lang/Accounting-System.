@@ -9728,7 +9728,8 @@ class _HomePageState extends State<HomePage> {
     final totalRemaining = remainingPrevious + currentBalance;
     final doc = pw.Document();
     // A4 is the reference scale for invoice typography.
-    final selectedPaper = paperSize ?? (a4Pdf ? 'a4' : (settings['invoicePaperSize']?.toString() ?? '80'));
+    final rawPaper = (paperSize ?? (a4Pdf ? 'a4' : (settings['invoicePaperSize']?.toString() ?? '80'))).trim().toLowerCase();
+    final selectedPaper = const {'a4', 'a5', '58', '80'}.contains(rawPaper) ? rawPaper : '80';
     final paperWidthMm = selectedPaper == '58' ? 58.0 : 80.0;
     a4Pdf = selectedPaper == 'a4' || selectedPaper == 'a5';
     final thermalPaper = selectedPaper == '58' || selectedPaper == '80';
@@ -9746,7 +9747,10 @@ class _HomePageState extends State<HomePage> {
     final boldFont = pw.Font.ttf(boldFontData);
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
     final compact = !a4Pdf && paperWidthMm == 58;
+    // A4 is the single reference layout. Every geometric measurement below
+    // must use this factor so the receipt scales as one coherent composition.
     final paperScale = switch (selectedPaper) { 'a4' => 1.0, 'a5' => 0.86, '80' => 0.76, '58' => 0.66, _ => 1.0 };
+    double scaledMetric(double value) => value * paperScale;
     final rollHeightMm =
         85.0 +
         rows.fold<double>(0, (sum, row) {
@@ -9922,7 +9926,7 @@ class _HomePageState extends State<HomePage> {
                             .toList(),
                       ),
                     ),
-                    pw.Divider(thickness: .7),
+                    pw.Divider(thickness: scaledMetric(.7)),
                     pw.Row(
                       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                       children: [
@@ -9943,7 +9947,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ],
                     ),
-                    pw.SizedBox(height: 3),
+                    pw.SizedBox(height: scaledMetric(3)),
                     pw.Row(
                       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                       children: [
@@ -9964,11 +9968,11 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ],
                     ),
-                    pw.Divider(thickness: .7),
+                    pw.Divider(thickness: scaledMetric(.7)),
                     pw.Table(
                       border: pw.TableBorder.all(
                         color: PdfColors.grey700,
-                        width: .45,
+                        width: scaledMetric(.45),
                       ),
                       // PDF Table lays out columns from left to right.
                       // Reverse the cells so the first Arabic column (مسلسل)
@@ -9997,7 +10001,7 @@ class _HomePageState extends State<HomePage> {
                                   ]
                                   .map(
                                     (label) => pw.Padding(
-                                      padding: pw.EdgeInsets.symmetric(horizontal: 2, vertical: effectiveBodyRowSpacing),
+                                      padding: pw.EdgeInsets.symmetric(horizontal: scaledMetric(2), vertical: effectiveBodyRowSpacing),
                                       child: pw.Text(
                                         label,
                                         textAlign: pw.TextAlign.center,
@@ -10027,7 +10031,7 @@ class _HomePageState extends State<HomePage> {
                             children: values
                                 .map(
                                   (value) => pw.Padding(
-                                    padding: pw.EdgeInsets.symmetric(horizontal: 2, vertical: effectiveBodyRowSpacing),
+                                    padding: pw.EdgeInsets.symmetric(horizontal: scaledMetric(2), vertical: effectiveBodyRowSpacing),
                                     child: pw.Text(
                                       value,
                                       textAlign: pw.TextAlign.center,
@@ -10049,8 +10053,8 @@ class _HomePageState extends State<HomePage> {
                     _receiptTotalPair(invoiceBodyBold ? boldFont : font, 'إجمالي الفاتورة', money(total), 'الحسم', money(discount), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
                     _receiptTotalPair(invoiceBodyBold ? boldFont : font, 'الإجمالي بعد الحسم', money(netTotal), 'رصيد سابق', money(previous), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
                     _receiptTotalPair(invoiceBodyBold ? boldFont : font, 'دفعة', money(totalPaid), 'باقي', money(totalRemaining), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
-                    pw.Divider(thickness: .7),
-                    pw.SizedBox(height: 5),
+                    pw.Divider(thickness: scaledMetric(.7)),
+                    pw.SizedBox(height: scaledMetric(5)),
                     pw.Container(
                       alignment: endingAlignment == 'يمين'
                           ? pw.Alignment.centerRight
