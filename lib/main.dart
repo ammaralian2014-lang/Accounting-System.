@@ -9668,6 +9668,38 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  // One reference layout (420 PDF points wide) drives every paper size.
+  double _invoicePaperScale(String paperSize) {
+    if (paperSize == 'a4') return 1.0;
+    if (paperSize == 'a5') {
+      return ((PdfPageFormat.a5.width - (20 * PdfPageFormat.mm)) / 420)
+          .clamp(0.1, 1.0)
+          .toDouble();
+    }
+    final width = (paperSize == '58' ? 58.0 : 80.0) * PdfPageFormat.mm;
+    // Thermal margins scale with the same composition as the invoice.
+    return (width / (420 + 48)).clamp(0.1, 1.0).toDouble();
+  }
+
+  double _invoiceRollHeightMm(Map<String, dynamic> invoice, String paperSize) {
+    final compact = paperSize == '58';
+    final rows = (invoice['rows'] as List? ?? const []);
+    final bodySettings = settings['invoicePrintBody'] is Map
+        ? Map<String, dynamic>.from(settings['invoicePrintBody'] as Map)
+        : <String, dynamic>{};
+    final rowSpacing =
+        ((bodySettings['rowSpacing'] as num?)?.toDouble() ?? 2.0)
+            .clamp(0.0, 10.0)
+            .toDouble();
+    final baseHeight = 85.0 + rows.fold<double>(0, (sum, row) {
+      final item = row is Map ? row : const <String, dynamic>{};
+      final nameLength = (item['name'] ?? '').toString().length;
+      return sum + 12.0 + (rowSpacing * 2) +
+          (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
+    });
+    return baseHeight * _invoicePaperScale(paperSize);
+  }
+
   Future<Uint8List> buildSalesInvoicePdf(
     Map<String, dynamic> invoice, {
     bool a4Pdf = false,
@@ -9747,23 +9779,15 @@ class _HomePageState extends State<HomePage> {
     final boldFont = pw.Font.ttf(boldFontData);
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
     final compact = !a4Pdf && paperWidthMm == 58;
-    // A4 is the single reference layout. Every geometric measurement below
-    // must use this factor so the receipt scales as one coherent composition.
-    final paperScale = switch (selectedPaper) { 'a4' => 1.0, 'a5' => 0.86, '80' => 0.76, '58' => 0.66, _ => 1.0 };
+    // All typography, spacing and the content width derive from this one scale.
+    final paperScale = _invoicePaperScale(selectedPaper);
     double scaledMetric(double value) => value * paperScale;
-    final rollHeightMm =
-        85.0 +
-        rows.fold<double>(0, (sum, row) {
-          final nameLength = (row['name'] ?? '').toString().length;
-          return sum +
-              12.0 +
-              (invoiceBodyRowSpacing * 2) +
-              (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
-        });
-    final margin = a4Pdf ? 24.0 : (compact ? 4.0 : 6.0);
+    final layoutWidth = 420.0 * paperScale;
+    final rollHeightMm = _invoiceRollHeightMm(invoice, selectedPaper);
+    final margin = a4Pdf ? 24.0 : 24.0 * paperScale;
     final invoiceFonts = settings['invoiceFontSizes'] is Map ? Map<String, dynamic>.from(settings['invoiceFontSizes'] as Map) : <String, dynamic>{};
     double invoiceFont(String key, double fallback, double min, double max) => ((invoiceFonts[key] as num?)?.toDouble() ?? fallback).clamp(min, max).toDouble();
-    double scaledInvoiceFont(String key, double fallback, double min, double max) => (invoiceFont(key, fallback, min, max) * paperScale).clamp(min, max).toDouble();
+    double scaledInvoiceFont(String key, double fallback, double min, double max) => (invoiceFont(key, fallback, min, max) * paperScale).clamp(min * paperScale, max * paperScale).toDouble();
     final bodySize = scaledInvoiceFont('details', 8.5, 5.0, 22.0);
     final smallSize = scaledInvoiceFont('header', 8.5, 5.0, 20.0);
     final storeTitleSize = scaledInvoiceFont('storeTitle', 15.0, 6.0, 26.0);
@@ -9870,14 +9894,14 @@ class _HomePageState extends State<HomePage> {
         build: (ctx) => [
           pw.Center(
             child: pw.Container(
-              width: a4Pdf ? 420 : paperWidth - (margin * 2),
+              width: layoutWidth,
               child: pw.Directionality(
                 textDirection: pw.TextDirection.rtl,
                 child: pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.stretch,
                   children: [
                     pw.Container(
-                      width: a4Pdf ? 420 : paperWidth - (margin * 2),
+                      width: layoutWidth,
                       alignment: invoiceHeaderAlignment == 'يمين'
                           ? pw.Alignment.centerRight
                           : invoiceHeaderAlignment == 'يسار'
@@ -9901,7 +9925,7 @@ class _HomePageState extends State<HomePage> {
                                       : invoiceHeaderLineSpacing,
                                 ),
                                 child: pw.SizedBox(
-                                  width: a4Pdf ? 420 : paperWidth - (margin * 2),
+                                  width: layoutWidth,
                                   child: pw.Text(
                                     entry.value,
                                     textAlign: invoiceHeaderAlignment == 'يمين'
@@ -10210,25 +10234,9 @@ class _HomePageState extends State<HomePage> {
     if (paperSize == 'a5') return PdfPageFormat.a5;
 
     final compact = paperSize == '58';
-    final rows = (invoice['rows'] as List? ?? const []);
-    final bodySettings = settings['invoicePrintBody'] is Map
-        ? Map<String, dynamic>.from(settings['invoicePrintBody'] as Map)
-        : <String, dynamic>{};
-    final rowSpacing =
-        ((bodySettings['rowSpacing'] as num?)?.toDouble() ?? 2.0)
-            .clamp(0.0, 10.0)
-            .toDouble();
-    final rollHeightMm =
-        85.0 +
-        rows.fold<double>(0, (sum, row) {
-          final item = row is Map ? row : const <String, dynamic>{};
-          final nameLength = (item['name'] ?? '').toString().length;
-          return sum +
-              12.0 +
-              (rowSpacing * 2) +
-              (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
-        });
-    final margin = (compact ? 4.0 : 6.0) * PdfPageFormat.mm;
+    final scale = _invoicePaperScale(paperSize);
+    final rollHeightMm = _invoiceRollHeightMm(invoice, paperSize);
+    final margin = (24.0 * scale) * PdfPageFormat.mm;
     return PdfPageFormat(
       (compact ? 58.0 : 80.0) * PdfPageFormat.mm,
       rollHeightMm * PdfPageFormat.mm,
