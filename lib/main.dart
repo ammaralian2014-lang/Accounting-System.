@@ -9950,7 +9950,7 @@ class _HomePageState extends State<HomePage> {
                         pw.Expanded(
                           child: pw.Text(
                             'الزبون: ${invoice['party'] ?? '-'}',
-                            style: pw.TextStyle(font: font, fontSize: bodySize, color: invoiceBodyColor, fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal),
+                            style: pw.TextStyle(font: invoiceBodyBold ? boldFont : font, fontSize: bodySize, color: invoiceBodyColor, fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal),
                           ),
                         ),
                         pw.Text(
