@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io' show File;
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' as crypt;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
