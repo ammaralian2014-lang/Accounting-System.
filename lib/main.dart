@@ -10393,6 +10393,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  // Pass the selected regular/bold font explicitly because PDF TextStyle.font overrides theme weight selection.
   pw.Widget _receiptTotalPair(pw.Font font, String firstLabel, String firstValue, String secondLabel, String secondValue, double size, {double spacing = 2, bool boldFirst = false, bool boldSecond = false, PdfColor? color}) {
     pw.Widget cell(String label, String value, bool bold) => pw.Expanded(child: pw.Text('$label: $value', maxLines: 1, style: pw.TextStyle(font: font, fontSize: size, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal, color: color ?? PdfColors.grey900)));
     return pw.Padding(padding: pw.EdgeInsets.symmetric(vertical: spacing / 2), child: pw.Row(children: [cell(secondLabel, secondValue, boldSecond), pw.SizedBox(width: 4), cell(firstLabel, firstValue, boldFirst)]));
