@@ -17595,7 +17595,7 @@ class _HomePageState extends State<HomePage> {
             navigationTile(
               title: 'تعارضات المزامنة',
               subtitle:
-                  'تعارضات غير محسومة: \${(data['syncConflicts'] ?? []).where((c) => c['status'] == 'unresolved').length}',
+                  'تعارضات غير محسومة: ${(data['syncConflicts'] ?? []).where((c) => c['status'] == 'unresolved').length}',
               icon: Icons.chevron_left,
               onTap: openSyncConflicts,
             ),
@@ -17628,7 +17628,7 @@ class _HomePageState extends State<HomePage> {
                 title: 'إعدادات الطابعة',
                 subtitle:
                     settings['invoicePrinterName']?.toString().trim().isNotEmpty == true
-                        ? 'الطابعة المحددة: \${settings['invoicePrinterName']}'
+                        ? 'الطابعة المحددة: ${settings['invoicePrinterName']}'
                         : 'اختيار طريقة الطباعة والبحث عن الطابعات القريبة',
                 icon: Icons.chevron_left,
                 onTap: () => Navigator.of(context).push(
@@ -17676,7 +17676,7 @@ class _HomePageState extends State<HomePage> {
               ),
               navigationTile(
                 title: 'تعديل بيانات النشاط التجاري',
-                subtitle: '\${settings['storeName'] ?? 'اسم النشاط التجاري'} • \${settings['storePhone'] ?? ''}',
+                subtitle: '${settings['storeName'] ?? 'اسم النشاط التجاري'} • ${settings['storePhone'] ?? ''}',
                 icon: Icons.chevron_left,
                 onTap: editStoreDetails,
               ),
