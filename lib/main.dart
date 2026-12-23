@@ -9677,10 +9677,8 @@ class _HomePageState extends State<HomePage> {
     final invoiceBodySettings = settings['invoicePrintBody'] is Map
         ? Map<String, dynamic>.from(settings['invoicePrintBody'] as Map)
         : <String, dynamic>{};
-    final invoiceBodyRowSpacing =
-        ((invoiceBodySettings['rowSpacing'] as num?)?.toDouble() ?? 2.0)
-            .clamp(0.0, 10.0)
-            .toDouble();
+    final invoiceBodyRowSpacing = ((invoiceBodySettings['rowSpacing'] as num?)?.toDouble() ?? 2.0).clamp(0.0, 10.0).toDouble();
+    final invoiceTotalsSpacing = ((invoiceBodySettings['totalsSpacing'] as num?)?.toDouble() ?? 2.0).clamp(0.0, 12.0).toDouble();
     final total = rows.fold<double>(0.0, (sum, row) => sum + n(row['total']));
     final discount = n(invoice['discountAmount'] ?? (rows.isNotEmpty ? rows.first['discountAmount'] : 0)).clamp(0.0, total).toDouble();
     final netTotal = (total - discount).clamp(0.0, double.infinity).toDouble();
@@ -9733,17 +9731,13 @@ class _HomePageState extends State<HomePage> {
     );
     final font = pw.Font.ttf(fontData);
     final doc = pw.Document();
-    // PDF A4 has its own readable layout; thermal-roll dimensions remain unchanged.
-    final selectedPaper =
-        paperSize ??
-        (a4Pdf
-            ? 'a4'
-            : (settings['invoicePaperSize']?.toString() ??
-                  '80'));
+    // A4 is the reference scale for invoice typography.
+    final selectedPaper = paperSize ?? (a4Pdf ? 'a4' : (settings['invoicePaperSize']?.toString() ?? '80'));
     final paperWidthMm = selectedPaper == '58' ? 58.0 : 80.0;
     a4Pdf = selectedPaper == 'a4' || selectedPaper == 'a5';
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
     final compact = !a4Pdf && paperWidthMm == 58;
+    final paperScale = switch (selectedPaper) { 'a4' => 1.0, 'a5' => 0.86, '80' => 0.76, '58' => 0.66, _ => 1.0 };
     final rollHeightMm =
         85.0 +
         rows.fold<double>(0, (sum, row) {
@@ -9753,31 +9747,19 @@ class _HomePageState extends State<HomePage> {
               (invoiceBodyRowSpacing * 2) +
               (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
         });
-    const a4FontSize = 11.0;
-    const a4LineSpacing = 1.0;
     final margin = a4Pdf ? 24.0 : (compact ? 4.0 : 6.0);
-    final invoiceFonts = settings['invoiceFontSizes'] is Map
-        ? Map<String, dynamic>.from(settings['invoiceFontSizes'] as Map)
-        : <String, dynamic>{};
-    double invoiceFont(String key, double fallback, double min, double max) =>
-        ((invoiceFonts[key] as num?)?.toDouble() ?? fallback)
-            .clamp(min, max)
-            .toDouble();
-    final bodySize = a4Pdf
-        ? a4FontSize
-        : invoiceFont('details', compact ? 7.0 : 8.5, 6.0, 14.0);
-    final smallSize = a4Pdf
-        ? (a4FontSize - 1.0).clamp(8.0, 12.0).toDouble()
-        : invoiceFont('header', compact ? 6.2 : 7.5, 5.5, 12.0);
-    final storeTitleSize = a4Pdf
-        ? (a4FontSize + 5.0)
-        : invoiceFont('storeTitle', compact ? 12.0 : 15.0, 8.0, 20.0);
-    final tableSize = a4Pdf
-        ? bodySize
-        : invoiceFont('table', compact ? 6.0 : 7.5, 5.0, 12.0);
-    final totalsSize = a4Pdf
-        ? bodySize
-        : invoiceFont('totals', compact ? 6.8 : 8.5, 5.5, 13.0);
+    final invoiceFonts = settings['invoiceFontSizes'] is Map ? Map<String, dynamic>.from(settings['invoiceFontSizes'] as Map) : <String, dynamic>{};
+    double invoiceFont(String key, double fallback, double min, double max) => ((invoiceFonts[key] as num?)?.toDouble() ?? fallback).clamp(min, max).toDouble();
+    double scaledInvoiceFont(String key, double fallback, double min, double max) => (invoiceFont(key, fallback, min, max) * paperScale).clamp(min, max).toDouble();
+    final bodySize = scaledInvoiceFont('details', 8.5, 5.0, 22.0);
+    final smallSize = scaledInvoiceFont('header', 8.5, 5.0, 20.0);
+    final storeTitleSize = scaledInvoiceFont('storeTitle', 15.0, 6.0, 26.0);
+    final tableSize = scaledInvoiceFont('table', 7.5, 4.8, 18.0);
+    final totalsSize = scaledInvoiceFont('totals', 8.5, 5.0, 20.0);
+    final headerConfigForScale = settings['invoicePrintHeader'] is Map ? Map<String, dynamic>.from(settings['invoicePrintHeader'] as Map) : <String, dynamic>{};
+    final effectiveHeaderSpacing = (((headerConfigForScale['lineSpacing'] as num?)?.toDouble() ?? 2.0) * paperScale).clamp(0.0, 12.0).toDouble();
+    final effectiveBodyRowSpacing = invoiceBodyRowSpacing * paperScale;
+    final effectiveTotalsSpacing = invoiceTotalsSpacing * paperScale;
     final created =
         parseDate(invoice['createdAt']) ??
         parseDate(invoice['date']) ??
@@ -9838,11 +9820,7 @@ class _HomePageState extends State<HomePage> {
               '{اسم النشاط التجاري}\nالعنوان: {العنوان}\nالهاتف: {الهاتف}\nالسجل التجاري: {السجل التجاري}\nالرقم الضريبي: {الرقم الضريبي}\n{بيانات أخرى}')
           .toString(),
     ).split('\n').where((line) => line.trim().isNotEmpty).join('\n');
-    final invoiceHeaderSize = a4Pdf
-        ? a4FontSize
-        : ((invoiceHeader['fontSize'] as num?)?.toDouble() ?? smallSize)
-              .clamp(5.0, 20.0)
-              .toDouble();
+    final invoiceHeaderSize = smallSize;
     final invoiceHeaderAlignment = (invoiceHeader['alignment'] ?? 'وسط')
         .toString();
     final invoiceHeaderColor = invoiceConfigColor(
@@ -9850,19 +9828,14 @@ class _HomePageState extends State<HomePage> {
       PdfColors.grey700,
     );
     final invoiceHeaderBold = invoiceHeader['bold'] == true;
-    final invoiceHeaderLineSpacing = ((invoiceHeader['lineSpacing'] as num?)?.toDouble() ?? 2.0).clamp(0.0, 10.0).toDouble();
+    final invoiceHeaderLineSpacing = effectiveHeaderSpacing;
     final ending = settings['invoicePrintEnding'] is Map
         ? Map<String, dynamic>.from(settings['invoicePrintEnding'] as Map)
         : <String, dynamic>{};
     final endingText = invoiceTokenText(
       (ending['content'] ?? 'شكراً لثقتكم بـ{اسم النشاط التجاري}').toString(),
     );
-    final endingSize = a4Pdf
-        ? a4FontSize
-        : ((ending['fontSize'] as num?)?.toDouble() ??
-                  invoiceFont('footer', 10.0, 7.0, 16.0))
-              .clamp(7.0, 16.0)
-              .toDouble();
+    final endingSize = scaledInvoiceFont('footer', 10.0, 5.0, 20.0);
     final endingAlignment = (ending['alignment'] ?? 'وسط').toString();
     final endingColor = invoiceConfigColor(
       ending['color'] ?? '#222222',
@@ -10015,7 +9988,7 @@ class _HomePageState extends State<HomePage> {
                                   ]
                                   .map(
                                     (label) => pw.Padding(
-                                      padding: pw.EdgeInsets.symmetric(horizontal: 2, vertical: invoiceBodyRowSpacing),
+                                      padding: pw.EdgeInsets.symmetric(horizontal: 2, vertical: effectiveBodyRowSpacing),
                                       child: pw.Text(
                                         label,
                                         textAlign: pw.TextAlign.center,
@@ -10044,7 +10017,7 @@ class _HomePageState extends State<HomePage> {
                             children: values
                                 .map(
                                   (value) => pw.Padding(
-                                    padding: pw.EdgeInsets.symmetric(horizontal: 2, vertical: invoiceBodyRowSpacing),
+                                    padding: pw.EdgeInsets.symmetric(horizontal: 2, vertical: effectiveBodyRowSpacing),
                                     child: pw.Text(
                                       value,
                                       textAlign: pw.TextAlign.center,
@@ -10063,47 +10036,9 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                     pw.SizedBox(height: a4Pdf ? a4LineSpacing : 3),
-                    _receiptTotalLine(
-                      font,
-                      'إجمالي الفاتورة',
-                      money(total),
-                      totalsSize,
-                      bold: true,
-                      color: invoiceBodyColor,
-                    ),
-                    if (discount > 0)
-                      _receiptTotalLine(font, 'الحسم', money(discount), totalsSize, color: invoiceBodyColor),
-                    _receiptTotalLine(font, 'الإجمالي بعد الحسم', money(netTotal), totalsSize, bold: true, color: invoiceBodyColor),
-                    if (previous > 0.000001)
-                      _receiptTotalLine(
-                        font,
-                        'رصيد سابق',
-                        money(previous),
-                      totalsSize,
-                      color: invoiceBodyColor,
-                    ),
-                    _receiptTotalLine(
-                      font,
-                      'إجمالي المستحق',
-                      money(previous + netTotal),
-                      totalsSize,
-                      bold: true,
-                      color: invoiceBodyColor,
-                    ),
-                    _receiptTotalLine(
-                      font,
-                      'الدفعة',
-                      money(totalPaid),
-                      totalsSize,
-                      color: invoiceBodyColor,
-                    ),
-                    _receiptTotalLine(
-                      font,
-                      'الباقي',
-                      money(totalRemaining),
-                      totalsSize,
-                      bold: true,
-                    ),
+                    _receiptTotalPair(font, 'إجمالي الفاتورة', money(total), 'الحسم', money(discount), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true, color: invoiceBodyColor),
+                    _receiptTotalPair(font, 'الإجمالي بعد الحسم', money(netTotal), 'رصيد سابق', money(previous), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true, color: invoiceBodyColor),
+                    _receiptTotalPair(font, 'دفعة', money(totalPaid), 'باقي', money(totalRemaining), totalsSize, spacing: effectiveTotalsSpacing, boldSecond: true, color: invoiceBodyColor),
                     pw.Divider(thickness: .7),
                     pw.SizedBox(height: 5),
                     pw.Container(
@@ -10460,29 +10395,10 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  pw.Widget _receiptTotalLine(
-    pw.Font font,
-    String label,
-    String value,
-    double size, {
-    bool bold = false,
-    PdfColor? color,
-  }) => pw.Padding(
-    padding: const pw.EdgeInsets.symmetric(vertical: 1),
-    child: pw.Align(
-      alignment: pw.Alignment.centerRight,
-      child: pw.Text(
-        '$label: $value',
-        textDirection: pw.TextDirection.rtl,
-        style: pw.TextStyle(
-          font: font,
-          fontSize: size,
-          fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
-          color: color ?? PdfColors.grey900,
-        ),
-      ),
-    ),
-  );
+  pw.Widget _receiptTotalPair(pw.Font font, String firstLabel, String firstValue, String secondLabel, String secondValue, double size, {double spacing = 2, bool boldFirst = false, bool boldSecond = false, PdfColor? color}) {
+    pw.Widget cell(String label, String value, bool bold) => pw.Expanded(child: pw.Text('$label: $value', textDirection: pw.TextDirection.rtl, maxLines: 1, style: pw.TextStyle(font: font, fontSize: size, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal, color: color ?? PdfColors.grey900)));
+    return pw.Padding(padding: pw.EdgeInsets.symmetric(vertical: spacing / 2), child: pw.Row(textDirection: pw.TextDirection.rtl, children: [cell(firstLabel, firstValue, boldFirst), pw.SizedBox(width: 4), cell(secondLabel, secondValue, boldSecond)]));
+  }
 
   Future<void> editInvoiceGroup(
     String keyName,
@@ -16348,6 +16264,7 @@ class _HomePageState extends State<HomePage> {
     var bodyBold = body['bold'] == true;
     var bodyRowSpacing =
         ((body['rowSpacing'] as num?)?.toDouble() ?? 2.0).clamp(0.0, 10.0).toDouble();
+    var totalsSpacing = ((body['totalsSpacing'] as num?)?.toDouble() ?? 2.0).clamp(0.0, 12.0).toDouble();
     var footerColor = (footer['color'] ?? '#222222').toString();
     const colors = <String, String>{
       'أسود': '#222222', 'رمادي': '#666666', 'أزرق': '#174EA6',
@@ -16470,7 +16387,9 @@ class _HomePageState extends State<HomePage> {
                     onChanged: (v) => refresh(() => bodyRowSpacing = v),
                   ),
                   const Divider(height: 20),
-                  const Text('أحجام الخطوط', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  Row(children: [const Text('تباعد الإجماليات'), const Spacer(), Text(totalsSpacing.toStringAsFixed(1))]),
+                  Slider(value: totalsSpacing, min: 0, max: 12, divisions: 24, label: totalsSpacing.toStringAsFixed(1), onChanged: (v) => refresh(() => totalsSpacing = v)),
+                  const Text('أحجام الخطوط (مرجع A4)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   ...[
                     ('storeTitle', 'اسم المتجر', 8.0, 22.0),
                     ('header', 'بيانات المتجر', 5.5, 16.0),
@@ -16574,6 +16493,7 @@ class _HomePageState extends State<HomePage> {
                   'color': bodyColor,
                   'bold': bodyBold,
                   'rowSpacing': bodyRowSpacing,
+                  'totalsSpacing': totalsSpacing,
                 };
                 await saveData();
                 if (dialogContext.mounted) Navigator.pop(dialogContext);
