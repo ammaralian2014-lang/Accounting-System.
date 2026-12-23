@@ -9669,6 +9669,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   // One reference layout (420 PDF points wide) drives every paper size.
+  double _invoicePaperMarginMm(String paperSize) =>
+      paperSize == '58' ? 4.0 : 6.0;
+
   double _invoicePaperScale(String paperSize) {
     if (paperSize == 'a4') return 1.0;
     if (paperSize == 'a5') {
@@ -9677,8 +9680,8 @@ class _HomePageState extends State<HomePage> {
           .toDouble();
     }
     final width = (paperSize == '58' ? 58.0 : 80.0) * PdfPageFormat.mm;
-    // Thermal margins scale with the same composition as the invoice.
-    return (width / (420 + 48)).clamp(0.1, 1.0).toDouble();
+    final margin = _invoicePaperMarginMm(paperSize) * PdfPageFormat.mm;
+    return ((width - (margin * 2)) / 420).clamp(0.1, 1.0).toDouble();
   }
 
   double _invoiceRollHeightMm(Map<String, dynamic> invoice, String paperSize) {
@@ -9784,7 +9787,9 @@ class _HomePageState extends State<HomePage> {
     double scaledMetric(double value) => value * paperScale;
     final layoutWidth = 420.0 * paperScale;
     final rollHeightMm = _invoiceRollHeightMm(invoice, selectedPaper);
-    final margin = a4Pdf ? 24.0 : 24.0 * paperScale;
+    final margin = a4Pdf
+        ? 24.0
+        : _invoicePaperMarginMm(selectedPaper) * PdfPageFormat.mm;
     final invoiceFonts = settings['invoiceFontSizes'] is Map ? Map<String, dynamic>.from(settings['invoiceFontSizes'] as Map) : <String, dynamic>{};
     double invoiceFont(String key, double fallback, double min, double max) => ((invoiceFonts[key] as num?)?.toDouble() ?? fallback).clamp(min, max).toDouble();
     double scaledInvoiceFont(String key, double fallback, double min, double max) => (invoiceFont(key, fallback, min, max) * paperScale).clamp(min * paperScale, max * paperScale).toDouble();
@@ -10236,7 +10241,7 @@ class _HomePageState extends State<HomePage> {
     final compact = paperSize == '58';
     final scale = _invoicePaperScale(paperSize);
     final rollHeightMm = _invoiceRollHeightMm(invoice, paperSize);
-    final margin = (24.0 * scale) * PdfPageFormat.mm;
+    final margin = _invoicePaperMarginMm(paperSize) * PdfPageFormat.mm;
     return PdfPageFormat(
       (compact ? 58.0 : 80.0) * PdfPageFormat.mm,
       rollHeightMm * PdfPageFormat.mm,
