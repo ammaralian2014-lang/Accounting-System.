@@ -3175,6 +3175,12 @@ class _HomePageState extends State<HomePage> {
             );
           }
         }
+        await _bluetoothSync.send(connectionId, {
+          'type': 'authorizationAck',
+          'protocol': 1,
+          'approved': true,
+          'username': authenticatedUsername.value,
+        });
         msg('تم اعتماد حسابك وربطه بجهاز المدير. جارٍ تجهيز المزامنة الأولية.');
         if (message['forceSnapshot'] == true) {
           await prefs.setBool(
@@ -3207,6 +3213,15 @@ class _HomePageState extends State<HomePage> {
             'لم يوافق المدير على ربط هذا الجهاز، أو أن رمز الربط لم يعد صالحاً.',
           );
         }
+      }
+      return;
+    }
+    if (type == 'authorizationAck' && authenticatedRole.value == 'manager') {
+      final peerId = _authorizedSyncConnections[connectionId];
+      if (peerId != null && message['approved'] == true) {
+        msg('اكتمل اعتماد الموظف بنجاح، وسيبدأ نقل البيانات الأولية.');
+      } else {
+        msg('وصل تأكيد ربط غير مكتمل من جهاز الموظف.');
       }
       return;
     }
