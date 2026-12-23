@@ -9838,7 +9838,7 @@ class _HomePageState extends State<HomePage> {
     final endingText = invoiceTokenText(
       (ending['content'] ?? 'شكراً لثقتكم بـ{اسم النشاط التجاري}').toString(),
     );
-    final endingSize = scaledInvoiceFont('footer', 10.0, 5.0, 20.0);
+    final endingSize = scaledInvoiceFont('footer', (ending['fontSize'] as num?)?.toDouble() ?? 10.0, 5.0, 20.0);
     final endingAlignment = (ending['alignment'] ?? 'وسط').toString();
     final endingColor = invoiceConfigColor(
       ending['color'] ?? '#222222',
@@ -9926,7 +9926,8 @@ class _HomePageState extends State<HomePage> {
                             style: pw.TextStyle(
                               font: font,
                               fontSize: bodySize,
-                              fontWeight: pw.FontWeight.bold,
+                              color: invoiceBodyColor,
+                              fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal,
                             ),
                           ),
                         ),
@@ -9997,6 +9998,7 @@ class _HomePageState extends State<HomePage> {
                                         style: pw.TextStyle(
                                           font: font,
                                           fontSize: tableSize,
+                                          color: invoiceBodyColor,
                                           fontWeight: pw.FontWeight.bold,
                                         ),
                                       ),
@@ -10038,9 +10040,9 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                     pw.SizedBox(height: 3 * paperScale),
-                    _receiptTotalPair(font, 'إجمالي الفاتورة', money(total), 'الحسم', money(discount), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
-                    _receiptTotalPair(font, 'الإجمالي بعد الحسم', money(netTotal), 'رصيد سابق', money(previous), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
-                    _receiptTotalPair(font, 'دفعة', money(totalPaid), 'باقي', money(totalRemaining), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: true, color: invoiceBodyColor),
+                    _receiptTotalPair(font, 'إجمالي الفاتورة', money(total), 'الحسم', money(discount), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
+                    _receiptTotalPair(font, 'الإجمالي بعد الحسم', money(netTotal), 'رصيد سابق', money(previous), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
+                    _receiptTotalPair(font, 'دفعة', money(totalPaid), 'باقي', money(totalRemaining), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
                     pw.Divider(thickness: .7),
                     pw.SizedBox(height: 5),
                     pw.Container(
