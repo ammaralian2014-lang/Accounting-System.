@@ -17428,37 +17428,115 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget settingsPage() {
-    if (authenticatedRole.value == 'employee') {
-      return ListView(
-        children: [
-          heading('الإعدادات', 'إعدادات الاتصال المسموح بها للموظف'),
-          Card(
-            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-            child: ListTile(
-              leading: const Icon(Icons.bluetooth_connected),
-              title: const Text('المزامنة عبر البلوتوث'),
-              subtitle: const Text('الاتصال بجهاز المدير ومزامنة بيانات الشركة'),
-              trailing: const Icon(Icons.chevron_left),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => BluetoothSyncPage(
-                    service: _bluetoothSync,
-                    isManager: false,
-                    peerAddressKey: _syncPreferenceKey('manager_address'),
-                    managerServerEnabledKey: _syncPreferenceKey(
-                      'manager_server_enabled',
-                    ),
-                  ),
-                ),
-              ),
+    final isManager = authenticatedRole.value == 'manager';
+
+    Widget settingsCard({
+      required IconData icon,
+      required String title,
+      String? subtitle,
+      required List<Widget> children,
+    }) {
+      return Card(
+        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        child: Column(
+          children: [
+            ListTile(
+              leading: Icon(icon),
+              title: Text(title),
+              subtitle: subtitle == null ? null : Text(subtitle),
             ),
-          ),
-        ],
+            ...children,
+          ],
+        ),
       );
     }
+
+    Widget navigationTile({
+      required String title,
+      String? subtitle,
+      required IconData icon,
+      required VoidCallback onTap,
+    }) {
+      return ListTile(
+        title: Text(title),
+        subtitle: subtitle == null ? null : Text(subtitle),
+        trailing: Icon(icon),
+        onTap: onTap,
+      );
+    }
+
+    void openBluetoothSync() {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => BluetoothSyncPage(
+            service: _bluetoothSync,
+            isManager: isManager,
+            peerAddressKey: _syncPreferenceKey('manager_address'),
+            managerServerEnabledKey: _syncPreferenceKey('manager_server_enabled'),
+          ),
+        ),
+      );
+    }
+
+    void openSyncConflicts() {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => SyncConflictReviewPage(
+            conflicts: data['syncConflicts'] ?? <Map<String, dynamic>>[],
+            onResolve: _resolveSyncConflict,
+          ),
+        ),
+      );
+    }
+
+    void openTrustedDevices() {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => TrustedBluetoothDevicesPage(
+            onRevoke: _revokeTrustedSyncDevice,
+            storageKey: _syncPreferenceKey('trusted_bluetooth_devices'),
+          ),
+        ),
+      );
+    }
+
+    void showAboutApplication() {
+      showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('حول التطبيق'),
+          content: const Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'النظام المحاسبي',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+              ),
+              SizedBox(height: 8),
+              Text('رقم النسخة: 1.0.0'),
+              SizedBox(height: 12),
+              Text(
+                'لطلب كود التنشيط التواصل على الرقم 0986027647',
+                textAlign: TextAlign.center,
+              ),
+              SizedBox(height: 12),
+              Text('Produced by Ammar Ali', textAlign: TextAlign.center),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      );
+    }
+
     return ListView(
       children: [
-        heading('الإعدادات', 'إعدادات التطبيق مع الحفاظ على السجلات المحاسبية'),
+        heading('الإعدادات', 'إعدادات التطبيق وإدارة الاتصال والطباعة'),
         Card(
           margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           child: Column(
@@ -17467,7 +17545,7 @@ class _HomePageState extends State<HomePage> {
                 valueListenable: autoLockEnabled,
                 builder: (context, enabled, child) => SwitchListTile(
                   secondary: const Icon(Icons.security),
-                  title: const Text('القفل التلقائي بعد 5 دقائق'),
+                  title: const Text('القفل التلقائي'),
                   subtitle: Text(
                     enabled
                         ? 'مفعّل: يُقفل التطبيق بعد 5 دقائق من عدم الاستخدام'
@@ -17481,7 +17559,12 @@ class _HomePageState extends State<HomePage> {
                   },
                 ),
               ),
-              if (authenticatedRole.value == 'manager')
+              ListTile(
+                leading: const Icon(Icons.lock),
+                title: const Text('قفل الآن'),
+                onTap: () => authLockSignal.value++,
+              ),
+              if (isManager)
                 ListTile(
                   leading: const Icon(Icons.manage_accounts),
                   title: const Text('إدارة الموظفين'),
@@ -17495,188 +17578,123 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
-              ListTile(
-                leading: const Icon(Icons.lock),
-                title: const Text('قفل التطبيق الآن'),
-                onTap: () => authLockSignal.value++,
-              ),
             ],
           ),
         ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: ListTile(
-            leading: const Icon(Icons.bluetooth_connected),
-            title: const Text('المزامنة عبر البلوتوث'),
-            subtitle: const Text('اتصال مباشر بين جهاز المدير وأجهزة الموظفين'),
-            trailing: const Icon(Icons.chevron_left),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => BluetoothSyncPage(
-                  service: _bluetoothSync,
-                  isManager: authenticatedRole.value == 'manager',
-                  peerAddressKey: _syncPreferenceKey('manager_address'),
-                  managerServerEnabledKey: _syncPreferenceKey(
-                    'manager_server_enabled',
-                  ),
-                ),
-              ),
+        settingsCard(
+          icon: Icons.bluetooth_connected,
+          title: 'إعدادات الاتصال',
+          subtitle: 'المزامنة والأجهزة المرتبطة بين أجهزة النشاط التجاري',
+          children: [
+            navigationTile(
+              title: 'إعدادات المزامنة',
+              subtitle: 'الاتصال بجهاز المدير أو أجهزة الموظفين ومزامنة البيانات',
+              icon: Icons.chevron_left,
+              onTap: openBluetoothSync,
             ),
-          ),
+            navigationTile(
+              title: 'تعارضات المزامنة',
+              subtitle:
+                  'تعارضات غير محسومة: \${(data['syncConflicts'] ?? []).where((c) => c['status'] == 'unresolved').length}',
+              icon: Icons.chevron_left,
+              onTap: openSyncConflicts,
+            ),
+            if (isManager)
+              navigationTile(
+                title: 'الأجهزة الموثوقة',
+                subtitle: 'عرض الأجهزة المعتمدة وإلغاء صلاحية أي جهاز',
+                icon: Icons.chevron_left,
+                onTap: openTrustedDevices,
+              ),
+          ],
         ),
-        if (authenticatedRole.value == 'manager')
+        if (isManager) ...[
           Card(
             margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             child: ListTile(
-              leading: const Icon(Icons.verified_user_outlined),
-              title: const Text('الأجهزة الموثوقة للمزامنة'),
-              subtitle: const Text(
-                'عرض الأجهزة المعتمدة وإلغاء صلاحية أي جهاز',
-              ),
+              leading: const Icon(Icons.palette_outlined),
+              title: const Text('إعدادات العرض'),
+              subtitle: const Text('أحجام الخطوط والألوان وخلفية البرنامج والوضع الليلي'),
               trailing: const Icon(Icons.chevron_left),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => TrustedBluetoothDevicesPage(
-                    onRevoke: _revokeTrustedSyncDevice,
-                    storageKey: _syncPreferenceKey('trusted_bluetooth_devices'),
+              onTap: editDisplaySettings,
+            ),
+          ),
+          settingsCard(
+            icon: Icons.print_outlined,
+            title: 'إعدادات الطباعة',
+            subtitle: 'إعداد الطابعة وتنسيق الفواتير والتقارير',
+            children: [
+              navigationTile(
+                title: 'إعدادات الطابعة',
+                subtitle:
+                    settings['invoicePrinterName']?.toString().trim().isNotEmpty == true
+                        ? 'الطابعة المحددة: \${settings['invoicePrinterName']}'
+                        : 'اختيار طريقة الطباعة والبحث عن الطابعات القريبة',
+                icon: Icons.chevron_left,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => PrinterConnectionSettingsPage(
+                      initialSettings: Map<String, dynamic>.from(settings),
+                      onSave: (values) async {
+                        settings.addAll(values);
+                        await saveData();
+                        if (mounted) setState(() {});
+                      },
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: ListTile(
-            leading: const Icon(Icons.rule_folder_outlined),
-            title: const Text('تعارضات المزامنة'),
-            subtitle: Text(
-              'تعارضات غير محسومة: ${(data['syncConflicts'] ?? []).where((c) => c['status'] == 'unresolved').length}',
-            ),
-            trailing: const Icon(Icons.chevron_left),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => SyncConflictReviewPage(
-                  conflicts: data['syncConflicts'] ?? <Map<String, dynamic>>[],
-                  onResolve: _resolveSyncConflict,
-                ),
-              ),
-            ),
-          ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: ListTile(
-            leading: const Icon(Icons.palette_outlined),
-            title: const Text('إعدادات العرض'),
-            subtitle: const Text(
-              'أحجام الخطوط والألوان وخلفية البرنامج والوضع الليلي',
-            ),
-            trailing: const Icon(Icons.chevron_left),
-            onTap: editDisplaySettings,
-          ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: ListTile(
-            leading: const Icon(Icons.print_outlined),
-            title: const Text('إعدادات الطابعة'),
-            subtitle: Text(
-              settings['invoicePrinterName']?.toString().trim().isNotEmpty ==
-                      true
-                  ? 'الطابعة المحددة: ${settings['invoicePrinterName']}'
-                  : 'اختيار طريقة الطباعة والبحث عن الطابعات القريبة',
-            ),
-            trailing: const Icon(Icons.chevron_left),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => PrinterConnectionSettingsPage(
-                  initialSettings: Map<String, dynamic>.from(settings),
-                  onSave: (values) async {
-                    settings.addAll(values);
-                    await saveData();
-                    if (mounted) setState(() {});
-                  },
-                ),
-              ),
-            ),
-          ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: Column(
-            children: [
-              const ListTile(
-                leading: Icon(Icons.tune),
-                title: Text('الإعدادات العامة'),
-                subtitle: Text('العملة، الخانات العشرية، والوحدة الافتراضية'),
-              ),
-              ListTile(
-                title: const Text('تعديل بيانات النشاط التجاري'),
-                subtitle: Text(
-                  '${settings['storeName'] ?? 'اسم النشاط التجاري'} • ${settings['storePhone'] ?? ''}',
-                ),
-                trailing: const Icon(Icons.storefront),
-                onTap: editStoreDetails,
-              ),
-              ListTile(
-                title: const Text('إعدادات طباعة الفواتير'),
-                subtitle: const Text(
-                  'تعديل رأس الفاتورة وتذييلها وأحجام الخطوط وتنسيق الورق',
-                ),
-                trailing: const Icon(Icons.text_fields),
+              navigationTile(
+                title: 'إعدادات طباعة الفواتير',
+                subtitle: 'تعديل رأس الفاتورة وتذييلها وأحجام الخطوط وتنسيق الورق',
+                icon: Icons.chevron_left,
                 onTap: editInvoicePrintSettings,
               ),
-              ListTile(
-                title: const Text('إعدادات طباعة التقارير'),
-                subtitle: const Text(
-                  'تعديل رأس التقارير وتذييلها وعبارة نهاية الفاتورة',
-                ),
-                trailing: const Icon(Icons.print_outlined),
+              navigationTile(
+                title: 'إعدادات طباعة التقارير',
+                subtitle: 'تعديل رأس التقارير وتذييلها وتنسيقها',
+                icon: Icons.chevron_left,
                 onTap: editReportPrintSettings,
-              ),
-              ListTile(
-                title: const Text('تعديل الإعدادات العامة'),
-                trailing: const Icon(Icons.edit),
-                onTap: editGeneralSettings,
-              ),
-              ListTile(
-                title: const Text('تخصيص وحدات القياس'),
-                subtitle: Text(units.join(' • ')),
-                trailing: const Icon(Icons.straighten),
-                onTap: editUnitsSetting,
               ),
             ],
           ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: Column(
+          settingsCard(
+            icon: Icons.tune,
+            title: 'الإعدادات العامة',
+            subtitle: 'بيانات النشاط التجاري والوحدات والإعدادات الأساسية',
             children: [
+              navigationTile(
+                title: 'تعديل الإعدادات العامة',
+                icon: Icons.chevron_left,
+                onTap: editGeneralSettings,
+              ),
+              navigationTile(
+                title: 'تخصيص وحدة القياس',
+                subtitle: units.join(' • '),
+                icon: Icons.chevron_left,
+                onTap: editUnitsSetting,
+              ),
+              navigationTile(
+                title: 'تعديل بيانات النشاط التجاري',
+                subtitle: '\${settings['storeName'] ?? 'اسم النشاط التجاري'} • \${settings['storePhone'] ?? ''}',
+                icon: Icons.chevron_left,
+                onTap: editStoreDetails,
+              ),
+              const Divider(height: 1),
               const ListTile(
-                leading: Icon(Icons.calendar_month),
                 title: Text('إعدادات الأسبوع'),
-                subtitle: Text(
-                  'تحديد اليوم الذي تبدأ منه الفترات الأسبوعية في التقارير والملخصات',
-                ),
+                subtitle: Text('تحديد اليوم الذي تبدأ منه الفترات الأسبوعية في التقارير والملخصات'),
               ),
               ListTile(
                 title: const Text('بداية الأسبوع'),
                 trailing: SizedBox(
                   width: 145,
                   child: searchableDropdownField(
-                    value:
-                        [
-                          'السبت',
-                          'الأحد',
-                          'الاثنين',
-                        ].contains(settings['weekStartDay'])
+                    value: ['السبت', 'الأحد', 'الاثنين'].contains(settings['weekStartDay'])
                         ? settings['weekStartDay'].toString()
                         : 'الاثنين',
                     options: const ['السبت', 'الأحد', 'الاثنين'],
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                    ),
+                    decoration: const InputDecoration(isDense: true, border: InputBorder.none),
                     onChanged: (value) async {
                       if (value == null) return;
                       setState(() => settings['weekStartDay'] = value);
@@ -17686,15 +17704,8 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
               ),
-            ],
-          ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: Column(
-            children: [
+              const Divider(height: 1),
               const ListTile(
-                leading: Icon(Icons.receipt_long),
                 title: Text('إعدادات الفواتير'),
                 subtitle: Text('تحديد طريقة الدفع الافتراضية للفواتير الجديدة'),
               ),
@@ -17703,23 +17714,14 @@ class _HomePageState extends State<HomePage> {
                 trailing: SizedBox(
                   width: 145,
                   child: searchableDropdownField(
-                    value:
-                        [
-                          'نقدي',
-                          'آجل',
-                        ].contains(settings['defaultPurchasePayment'])
+                    value: ['نقدي', 'آجل'].contains(settings['defaultPurchasePayment'])
                         ? settings['defaultPurchasePayment'].toString()
                         : 'نقدي',
                     options: const ['نقدي', 'آجل'],
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                    ),
+                    decoration: const InputDecoration(isDense: true, border: InputBorder.none),
                     onChanged: (value) async {
                       if (value == null) return;
-                      setState(
-                        () => settings['defaultPurchasePayment'] = value,
-                      );
+                      setState(() => settings['defaultPurchasePayment'] = value);
                       await saveData();
                     },
                   ),
@@ -17730,15 +17732,11 @@ class _HomePageState extends State<HomePage> {
                 trailing: SizedBox(
                   width: 145,
                   child: searchableDropdownField(
-                    value:
-                        ['نقدي', 'آجل'].contains(settings['defaultSalePayment'])
+                    value: ['نقدي', 'آجل'].contains(settings['defaultSalePayment'])
                         ? settings['defaultSalePayment'].toString()
                         : 'نقدي',
                     options: const ['نقدي', 'آجل'],
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                    ),
+                    decoration: const InputDecoration(isDense: true, border: InputBorder.none),
                     onChanged: (value) async {
                       if (value == null) return;
                       setState(() => settings['defaultSalePayment'] = value);
@@ -17749,82 +17747,57 @@ class _HomePageState extends State<HomePage> {
               ),
             ],
           ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: Column(
+          settingsCard(
+            icon: Icons.account_balance,
+            title: 'إعدادات الحسابات',
+            subtitle: 'إعدادات الحسابات والنسخ الاحتياطي والاستعادة',
             children: [
-              const ListTile(
-                leading: Icon(Icons.account_balance),
-                title: Text('إعدادات الحسابات'),
-                subtitle: Text(
-                  'تُطبق العملة وطريقة الدفع الافتراضية على الإدخالات الجديدة والعرض فقط.',
-                ),
-              ),
-              ListTile(
-                title: const Text('النسخ الاحتياطي والاستعادة'),
-                subtitle: const Text(
-                  'النسخ الجديدة تشمل الإعدادات، والنسخ القديمة تبقى قابلة للاستعادة.',
-                ),
-                trailing: const Icon(Icons.backup),
+              navigationTile(
+                title: 'النسخ الاحتياطي والاستعادة',
+                subtitle: 'النسخ الجديدة تشمل الإعدادات، والنسخ القديمة تبقى قابلة للاستعادة',
+                icon: Icons.chevron_left,
                 onTap: () => changeTab(15, keepPrevious: true),
               ),
             ],
           ),
-        ),
-        const Card(
-          margin: EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: ListTile(
-            leading: Icon(Icons.info_outline),
-            title: Text('حول التطبيق'),
-            subtitle: Text('النظام المحاسبي العام • تخزين محلي على هذا الجهاز'),
-          ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: Column(
+          settingsCard(
+            icon: Icons.lock_outline,
+            title: 'إعدادات الحماية',
+            subtitle: 'حماية عمليات الصندوق والبيانات',
             children: [
-              const ListTile(
-                leading: Icon(Icons.lock_outline),
-                title: Text('حماية صفحة الصندوق'),
-                subtitle: Text(
-                  'تُطلب عند إضافة حركة الصندوق أو تعديلها أو حذفها، وتُستخدم أيضاً لتصفير كافة البيانات',
-                ),
+              navigationTile(
+                title: (settings['cashPassword']?.toString().isNotEmpty ?? false)
+                    ? 'تغيير كلمة سر الصندوق'
+                    : 'تعيين كلمة سر الصندوق',
+                icon: Icons.chevron_left,
+                onTap: setCashPassword,
               ),
               ListTile(
-                title: Text(
-                  (settings['cashPassword']?.toString().isNotEmpty ?? false)
-                      ? 'تغيير كلمة مرور الصندوق'
-                      : 'تعيين كلمة مرور الصندوق',
-                ),
-                trailing: const Icon(Icons.password),
-                onTap: setCashPassword,
+                leading: const Icon(Icons.delete_forever, color: Colors.red),
+                title: const Text('تصفير البيانات', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                subtitle: const Text('حذف جميع بيانات التطبيق بعد التحقق من كلمة المرور والتأكيد النهائي'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: clearAllData,
               ),
             ],
           ),
-        ),
-        Card(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          child: ListTile(
-            leading: const Icon(Icons.delete_forever, color: Colors.red),
-            title: const Text(
-              'تصفير كافة البيانات',
-              style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+          Card(
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            child: ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: const Text('حول التطبيق'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: showAboutApplication,
             ),
-            subtitle: const Text(
-              'حذف جميع بيانات التطبيق بعد التحقق من كلمة المرور والتأكيد النهائي',
+          ),
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text(
+              'تغيير الإعدادات لا يعدّل الفواتير أو الأرصدة أو الحركات السابقة. تخصيص الوحدات يؤثر على القوائم المستخدمة عند إدخال سجلات جديدة فقط.',
+              style: TextStyle(color: Colors.grey),
             ),
-            trailing: const Icon(Icons.chevron_left),
-            onTap: clearAllData,
           ),
-        ),
-        const Padding(
-          padding: EdgeInsets.all(16),
-          child: Text(
-            'تغيير الإعدادات لا يعدّل الفواتير أو الأرصدة أو الحركات السابقة. تخصيص الوحدات يؤثر على القوائم المستخدمة عند إدخال سجلات جديدة فقط.',
-            style: TextStyle(color: Colors.grey),
-          ),
-        ),
+        ],
       ],
     );
   }
