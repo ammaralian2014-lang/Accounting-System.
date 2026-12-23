@@ -9737,7 +9737,13 @@ class _HomePageState extends State<HomePage> {
           ? 'assets/fonts/NotoNaskhArabicUI-Regular.ttf'
           : 'assets/fonts/NotoSansArabic-Regular.ttf',
     );
+    final boldFontData = await rootBundle.load(
+      thermalPaper
+          ? 'assets/fonts/NotoNaskhArabicUI-Bold.ttf'
+          : 'assets/fonts/NotoSansArabic-Bold.ttf',
+    );
     final font = pw.Font.ttf(fontData);
+    final boldFont = pw.Font.ttf(boldFontData);
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
     final compact = !a4Pdf && paperWidthMm == 58;
     final paperScale = switch (selectedPaper) { 'a4' => 1.0, 'a5' => 0.86, '80' => 0.76, '58' => 0.66, _ => 1.0 };
@@ -9855,7 +9861,7 @@ class _HomePageState extends State<HomePage> {
                 rollHeightMm * PdfPageFormat.mm,
                 marginAll: margin,
               ),
-        theme: pw.ThemeData.withFont(base: font, bold: font),
+        theme: pw.ThemeData.withFont(base: font, bold: boldFont),
         maxPages: a4Pdf ? 20 : 1,
         build: (ctx) => [
           pw.Center(
@@ -9900,7 +9906,7 @@ class _HomePageState extends State<HomePage> {
                                         ? pw.TextAlign.left
                                         : pw.TextAlign.center,
                                     style: pw.TextStyle(
-                                      font: font,
+                                      font: invoiceHeaderBold ? boldFont : font,
                                       fontSize: entry.key == 0
                                           ? storeTitleSize
                                           : invoiceHeaderSize,
@@ -9924,7 +9930,7 @@ class _HomePageState extends State<HomePage> {
                           child: pw.Text(
                             'رقم الفاتورة: ${invoice['invoiceNumber'] ?? '-'}',
                             style: pw.TextStyle(
-                              font: font,
+                              font: invoiceBodyBold ? boldFont : font,
                               fontSize: bodySize,
                               color: invoiceBodyColor,
                               fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal,
@@ -9933,7 +9939,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                         pw.Text(
                           '$dateText  $timeText',
-                          style: pw.TextStyle(font: font, fontSize: bodySize, color: invoiceBodyColor, fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal),
+                          style: pw.TextStyle(font: invoiceBodyBold ? boldFont : font, fontSize: bodySize, color: invoiceBodyColor, fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal),
                         ),
                       ],
                     ),
@@ -9950,7 +9956,7 @@ class _HomePageState extends State<HomePage> {
                         pw.Text(
                           'النوع: ${invoice['payment'] ?? 'نقدي'}',
                           style: pw.TextStyle(
-                            font: font,
+                            font: invoiceBodyBold ? boldFont : font,
                             fontSize: bodySize,
                             color: invoiceBodyColor,
                             fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal,
@@ -9996,7 +10002,7 @@ class _HomePageState extends State<HomePage> {
                                         label,
                                         textAlign: pw.TextAlign.center,
                                         style: pw.TextStyle(
-                                          font: font,
+                                          font: boldFont,
                                           fontSize: tableSize,
                                           color: invoiceBodyColor,
                                           fontWeight: pw.FontWeight.bold,
@@ -10026,7 +10032,7 @@ class _HomePageState extends State<HomePage> {
                                       value,
                                       textAlign: pw.TextAlign.center,
                                       style: pw.TextStyle(
-                                        font: font,
+                                        font: invoiceBodyBold ? boldFont : font,
                                         fontSize: tableSize,
                                         color: invoiceBodyColor,
                                         fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal,
@@ -10040,9 +10046,9 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                     pw.SizedBox(height: 3 * paperScale),
-                    _receiptTotalPair(font, 'إجمالي الفاتورة', money(total), 'الحسم', money(discount), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
-                    _receiptTotalPair(font, 'الإجمالي بعد الحسم', money(netTotal), 'رصيد سابق', money(previous), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
-                    _receiptTotalPair(font, 'دفعة', money(totalPaid), 'باقي', money(totalRemaining), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
+                    _receiptTotalPair(invoiceBodyBold ? boldFont : font, 'إجمالي الفاتورة', money(total), 'الحسم', money(discount), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
+                    _receiptTotalPair(invoiceBodyBold ? boldFont : font, 'الإجمالي بعد الحسم', money(netTotal), 'رصيد سابق', money(previous), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
+                    _receiptTotalPair(invoiceBodyBold ? boldFont : font, 'دفعة', money(totalPaid), 'باقي', money(totalRemaining), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
                     pw.Divider(thickness: .7),
                     pw.SizedBox(height: 5),
                     pw.Container(

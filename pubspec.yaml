@@ -35,6 +35,8 @@ flutter:
     - assets/business_accounting_icon.png
     - assets/fonts/NotoSansArabic-Regular.ttf
     - assets/fonts/NotoNaskhArabicUI-Regular.ttf
+    - assets/fonts/NotoNaskhArabicUI-Bold.ttf
+    - assets/fonts/NotoSansArabic-Bold.ttf
 
 flutter_launcher_icons:
   android: true
