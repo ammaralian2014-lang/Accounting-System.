@@ -194,8 +194,10 @@ const Map<int, String> _pagePermissionLabels = {
 const List<int> _defaultEmployeePages = [0, 1, 2, 6, 7, 8, 9, 12, 13, 14];
 bool hasPagePermission(int page) {
   if (authenticatedRole.value == 'manager') return true;
-  // Employee permissions are stored on the signed-in account. The notifier
-  // intentionally exposes only the role; page access is refreshed on login.
+  // Employees always need the restricted Settings entry to pair/sync devices.
+  // settingsPage() exposes only Bluetooth sync to employees.
+  if (page == 16) return true;
+  // Other employee permissions remain controlled by the manager.
   return employeeAllowedPages.value.contains(page);
 }
 
@@ -2657,6 +2659,7 @@ class _HomePageState extends State<HomePage> {
         'managerUsername': managerUsername,
         'workspaceId': workspace,
         'permissions': [..._defaultEmployeePages],
+        'enrollmentPending': false,
         'createdAt': DateTime.now().toUtc().toIso8601String(),
       });
     } else {
@@ -3172,6 +3175,7 @@ class _HomePageState extends State<HomePage> {
             );
           }
         }
+        msg('تم اعتماد حسابك وربطه بجهاز المدير. جارٍ تجهيز المزامنة الأولية.');
         if (message['forceSnapshot'] == true) {
           await prefs.setBool(
             _syncPreferenceKey('initial_snapshot_complete'),
@@ -9840,7 +9844,8 @@ class _HomePageState extends State<HomePage> {
     );
     final endingSize = a4Pdf
         ? a4FontSize
-        : ((ending['fontSize'] as num?)?.toDouble() ?? 10.0)
+        : ((ending['fontSize'] as num?)?.toDouble() ??
+                  invoiceFont('footer', 10.0, 7.0, 16.0))
               .clamp(7.0, 16.0)
               .toDouble();
     final endingAlignment = (ending['alignment'] ?? 'وسط').toString();
@@ -16315,6 +16320,9 @@ class _HomePageState extends State<HomePage> {
       'details': (fonts['details'] as num?)?.toDouble() ?? 8.5,
       'table': (fonts['table'] as num?)?.toDouble() ?? 7.5,
       'totals': (fonts['totals'] as num?)?.toDouble() ?? 8.5,
+      'footer': (fonts['footer'] as num?)?.toDouble() ??
+          (footer['fontSize'] as num?)?.toDouble() ??
+          10.0,
     };
     var headerAlignment = (header['alignment'] ?? 'وسط').toString();
     var footerAlignment = (footer['alignment'] ?? 'وسط').toString();
@@ -16454,6 +16462,7 @@ class _HomePageState extends State<HomePage> {
                     ('details', 'معلومات الفاتورة', 6.0, 16.0),
                     ('table', 'جدول الأصناف', 5.0, 14.0),
                     ('totals', 'الإجماليات', 5.5, 16.0),
+                    ('footer', 'تذييل الفاتورة', 7.0, 16.0),
                   ].map((entry) => Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -16505,9 +16514,9 @@ class _HomePageState extends State<HomePage> {
                           ),
                           const Divider(color: Colors.black45),
                           Text('رقم الفاتورة: ١٢٣٤', textAlign: TextAlign.right,
-                            style: TextStyle(color: previewColor(bodyColor), fontWeight: bodyBold ? FontWeight.bold : FontWeight.normal)),
+                            style: TextStyle(color: previewColor(bodyColor), fontSize: fontValues['details'], fontWeight: bodyBold ? FontWeight.bold : FontWeight.normal)),
                           Text('التاريخ: 2026-12-19     الوقت: 10:30', textAlign: TextAlign.right,
-                            style: TextStyle(color: previewColor(bodyColor), fontWeight: bodyBold ? FontWeight.bold : FontWeight.normal)),
+                            style: TextStyle(color: previewColor(bodyColor), fontSize: fontValues['details'], fontWeight: bodyBold ? FontWeight.bold : FontWeight.normal)),
                           const SizedBox(height: 8),
                           Table(
                             border: TableBorder.all(color: Colors.black26),
@@ -16517,16 +16526,16 @@ class _HomePageState extends State<HomePage> {
                             ].map((row) => TableRow(children: row.map((cell) => Padding(
                               padding: EdgeInsets.symmetric(horizontal: 5, vertical: bodyRowSpacing),
                               child: Text(cell, textAlign: TextAlign.center,
-                                style: TextStyle(color: previewColor(bodyColor), fontWeight: bodyBold ? FontWeight.bold : FontWeight.normal, fontSize: 11)),
+                                style: TextStyle(color: previewColor(bodyColor), fontWeight: bodyBold ? FontWeight.bold : FontWeight.normal, fontSize: fontValues['table'])),
                             )).toList())).toList(),
                           ),
                           const SizedBox(height: 8),
                           Text('إجمالي الفاتورة: 20.00', textAlign: TextAlign.right,
-                            style: TextStyle(color: previewColor(bodyColor), fontWeight: FontWeight.bold)),
+                            style: TextStyle(color: previewColor(bodyColor), fontSize: fontValues['totals'], fontWeight: FontWeight.bold)),
                           Text(
                             previewInvoiceText(footerController.text),
                             textAlign: previewAlignment(footerAlignment),
-                            style: TextStyle(color: previewColor(footerColor), fontSize: 12),
+                            style: TextStyle(color: previewColor(footerColor), fontSize: fontValues['footer']),
                           ),
                         ],
                       ),
@@ -16544,8 +16553,8 @@ class _HomePageState extends State<HomePage> {
               label: const Text('حفظ إعدادات الفواتير'),
               onPressed: () async {
                 settings['invoicePrintHeader'] = {'content': headerController.text, 'alignment': headerAlignment, 'color': headerColor, 'bold': headerBold, 'lineSpacing': headerLineSpacing};
-                settings['invoicePrintEnding'] = {'content': footerController.text, 'fontSize': 10.0, 'alignment': footerAlignment, 'color': footerColor};
-                settings['invoiceFontSizes'] = {...fontValues, 'footer': 10.0};
+                settings['invoicePrintEnding'] = {'content': footerController.text, 'fontSize': fontValues['footer'], 'alignment': footerAlignment, 'color': footerColor};
+                settings['invoiceFontSizes'] = {...fontValues};
                 settings['invoicePrintBody'] = {
                   'color': bodyColor,
                   'bold': bodyBold,
@@ -17404,6 +17413,34 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget settingsPage() {
+    if (authenticatedRole.value == 'employee') {
+      return ListView(
+        children: [
+          heading('الإعدادات', 'إعدادات الاتصال المسموح بها للموظف'),
+          Card(
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            child: ListTile(
+              leading: const Icon(Icons.bluetooth_connected),
+              title: const Text('المزامنة عبر البلوتوث'),
+              subtitle: const Text('الاتصال بجهاز المدير ومزامنة بيانات الشركة'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => BluetoothSyncPage(
+                    service: _bluetoothSync,
+                    isManager: false,
+                    peerAddressKey: _syncPreferenceKey('manager_address'),
+                    managerServerEnabledKey: _syncPreferenceKey(
+                      'manager_server_enabled',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return ListView(
       children: [
         heading('الإعدادات', 'إعدادات التطبيق مع الحفاظ على السجلات المحاسبية'),
