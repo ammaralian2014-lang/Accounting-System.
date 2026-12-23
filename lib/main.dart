@@ -10035,7 +10035,7 @@ class _HomePageState extends State<HomePage> {
                         }),
                       ],
                     ),
-                    pw.SizedBox(height: a4Pdf ? a4LineSpacing : 3),
+                    pw.SizedBox(height: 3 * paperScale),
                     _receiptTotalPair(font, 'إجمالي الفاتورة', money(total), 'الحسم', money(discount), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true, color: invoiceBodyColor),
                     _receiptTotalPair(font, 'الإجمالي بعد الحسم', money(netTotal), 'رصيد سابق', money(previous), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true, color: invoiceBodyColor),
                     _receiptTotalPair(font, 'دفعة', money(totalPaid), 'باقي', money(totalRemaining), totalsSize, spacing: effectiveTotalsSpacing, boldSecond: true, color: invoiceBodyColor),
@@ -16464,10 +16464,25 @@ class _HomePageState extends State<HomePage> {
                             )).toList())).toList(),
                           ),
                           const SizedBox(height: 8),
-                          Text('إجمالي الفاتورة: 20.00', textAlign: TextAlign.right,
-                            style: TextStyle(color: previewColor(bodyColor), fontSize: fontValues['totals'], fontWeight: FontWeight.bold)),
-                          Text(
-                            previewInvoiceText(footerController.text),
+                          Row(textDirection: TextDirection.rtl, children: [
+                             Expanded(child: Text('إجمالي الفاتورة: 20.00', style: TextStyle(color: previewColor(bodyColor), fontSize: fontValues['totals'], fontWeight: FontWeight.bold))),
+                             const SizedBox(width: 6),
+                             Expanded(child: Text('الحسم: 0.00', style: TextStyle(color: previewColor(bodyColor), fontSize: fontValues['totals']))),
+                           ]),
+                           SizedBox(height: totalsSpacing),
+                           Row(textDirection: TextDirection.rtl, children: [
+                             Expanded(child: Text('الإجمالي بعد الحسم: 20.00', style: TextStyle(color: previewColor(bodyColor), fontSize: fontValues['totals'], fontWeight: FontWeight.bold))),
+                             const SizedBox(width: 6),
+                             Expanded(child: Text('رصيد سابق: 0.00', style: TextStyle(color: previewColor(bodyColor), fontSize: fontValues['totals']))),
+                           ]),
+                           SizedBox(height: totalsSpacing),
+                           Row(textDirection: TextDirection.rtl, children: [
+                             Expanded(child: Text('دفعة: 20.00', style: TextStyle(color: previewColor(bodyColor), fontSize: fontValues['totals']))),
+                             const SizedBox(width: 6),
+                             Expanded(child: Text('باقي: 0.00', style: TextStyle(color: previewColor(bodyColor), fontSize: fontValues['totals'], fontWeight: FontWeight.bold))),
+                           ]),
+                           Text(
+                             previewInvoiceText(footerController.text),
                             textAlign: previewAlignment(footerAlignment),
                             style: TextStyle(color: previewColor(footerColor), fontSize: fontValues['footer']),
                           ),
