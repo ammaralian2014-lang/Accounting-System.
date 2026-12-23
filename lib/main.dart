@@ -10038,9 +10038,9 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                     pw.SizedBox(height: 3 * paperScale),
-                    _receiptTotalPair(font, 'إجمالي الفاتورة', money(total), 'الحسم', money(discount), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true || invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
-                    _receiptTotalPair(font, 'الإجمالي بعد الحسم', money(netTotal), 'رصيد سابق', money(previous), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true || invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
-                    _receiptTotalPair(font, 'دفعة', money(totalPaid), 'باقي', money(totalRemaining), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: true || invoiceBodyBold, color: invoiceBodyColor),
+                    _receiptTotalPair(font, 'إجمالي الفاتورة', money(total), 'الحسم', money(discount), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
+                    _receiptTotalPair(font, 'الإجمالي بعد الحسم', money(netTotal), 'رصيد سابق', money(previous), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
+                    _receiptTotalPair(font, 'دفعة', money(totalPaid), 'باقي', money(totalRemaining), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: true, color: invoiceBodyColor),
                     pw.Divider(thickness: .7),
                     pw.SizedBox(height: 5),
                     pw.Container(
@@ -10199,6 +10199,13 @@ class _HomePageState extends State<HomePage> {
 
     final compact = paperSize == '58';
     final rows = (invoice['rows'] as List? ?? const []);
+    final bodySettings = settings['invoicePrintBody'] is Map
+        ? Map<String, dynamic>.from(settings['invoicePrintBody'] as Map)
+        : <String, dynamic>{};
+    final rowSpacing =
+        ((bodySettings['rowSpacing'] as num?)?.toDouble() ?? 2.0)
+            .clamp(0.0, 10.0)
+            .toDouble();
     final rollHeightMm =
         85.0 +
         rows.fold<double>(0, (sum, row) {
@@ -10206,6 +10213,7 @@ class _HomePageState extends State<HomePage> {
           final nameLength = (item['name'] ?? '').toString().length;
           return sum +
               12.0 +
+              (rowSpacing * 2) +
               (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
         });
     final margin = (compact ? 4.0 : 6.0) * PdfPageFormat.mm;
