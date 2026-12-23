@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show File;
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' as crypt;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -13002,7 +13003,7 @@ class _HomePageState extends State<HomePage> {
           fontWeight: header ? pw.FontWeight.bold : pw.FontWeight.normal)));
     doc.addPage(pw.MultiPage(
       pageFormat: reportPageFormat(paperSize),
-      margin: EdgeInsets.zero,
+      margin: pw.EdgeInsets.zero,
       theme: pw.ThemeData.withFont(base: arabicFont, bold: arabicFont),
       header: (_) => pw.Padding(
         padding: pw.EdgeInsets.fromLTRB(thermal ? 3 : 28, thermal ? 8 : 16,
