@@ -9932,7 +9932,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                         pw.Text(
                           '$dateText  $timeText',
-                          style: pw.TextStyle(font: font, fontSize: smallSize, color: invoiceBodyColor, fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal),
+                          style: pw.TextStyle(font: font, fontSize: bodySize, color: invoiceBodyColor, fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal),
                         ),
                       ],
                     ),
@@ -9952,7 +9952,7 @@ class _HomePageState extends State<HomePage> {
                             font: font,
                             fontSize: bodySize,
                             color: invoiceBodyColor,
-                            fontWeight: pw.FontWeight.bold,
+                            fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal,
                           ),
                         ),
                       ],
@@ -10038,9 +10038,9 @@ class _HomePageState extends State<HomePage> {
                       ],
                     ),
                     pw.SizedBox(height: 3 * paperScale),
-                    _receiptTotalPair(font, 'إجمالي الفاتورة', money(total), 'الحسم', money(discount), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true, color: invoiceBodyColor),
-                    _receiptTotalPair(font, 'الإجمالي بعد الحسم', money(netTotal), 'رصيد سابق', money(previous), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true, color: invoiceBodyColor),
-                    _receiptTotalPair(font, 'دفعة', money(totalPaid), 'باقي', money(totalRemaining), totalsSize, spacing: effectiveTotalsSpacing, boldSecond: true, color: invoiceBodyColor),
+                    _receiptTotalPair(font, 'إجمالي الفاتورة', money(total), 'الحسم', money(discount), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true || invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
+                    _receiptTotalPair(font, 'الإجمالي بعد الحسم', money(netTotal), 'رصيد سابق', money(previous), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: true || invoiceBodyBold, boldSecond: invoiceBodyBold, color: invoiceBodyColor),
+                    _receiptTotalPair(font, 'دفعة', money(totalPaid), 'باقي', money(totalRemaining), totalsSize, spacing: effectiveTotalsSpacing, boldFirst: invoiceBodyBold, boldSecond: true || invoiceBodyBold, color: invoiceBodyColor),
                     pw.Divider(thickness: .7),
                     pw.SizedBox(height: 5),
                     pw.Container(
@@ -10254,28 +10254,8 @@ class _HomePageState extends State<HomePage> {
       selectedPaper = '80';
     }
 
-    PdfPageFormat formatFor(String size) {
-      switch (size) {
-        case 'a4':
-          return PdfPageFormat.a4;
-        case 'a5':
-          return PdfPageFormat.a5;
-        case '58':
-          return PdfPageFormat(
-            58 * PdfPageFormat.mm,
-            (85.0 + (invoice['rows'] as List? ?? const []).length * 15.0) *
-                PdfPageFormat.mm,
-            marginAll: 4 * PdfPageFormat.mm,
-          );
-        default:
-          return PdfPageFormat(
-            80 * PdfPageFormat.mm,
-            (85.0 + (invoice['rows'] as List? ?? const []).length * 15.0) *
-                PdfPageFormat.mm,
-            marginAll: 6 * PdfPageFormat.mm,
-          );
-      }
-    }
+    PdfPageFormat formatFor(String size) =>
+        invoiceAndroidPageFormat(size, invoice);
 
     String paperFor(PdfPageFormat format) {
       if ((format.width - PdfPageFormat.a4.width).abs() < 2) return 'a4';
