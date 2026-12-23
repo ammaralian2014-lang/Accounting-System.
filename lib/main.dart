@@ -1064,40 +1064,6 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
     );
   }
 
-  Future<void> _changePassword(int index) async {
-    final controller = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('تغيير كلمة مرور ${_users[index]['username']}'),
-        content: TextField(
-          controller: controller,
-          obscureText: true,
-          decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('حفظ'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true && controller.text.length >= 6) {
-      final salt = _newPasswordSalt();
-      setState(() {
-        _users[index]['passwordSalt'] = salt;
-        _users[index]['passwordHash'] = _passwordDigest(controller.text, salt);
-      });
-      await _save();
-    }
-    controller.dispose();
-  }
-
   Future<void> _editPermissions(int index) async {
     if (authenticatedRole.value != 'manager' ||
         _users[index]['role'] == 'manager')
@@ -1189,53 +1155,78 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
                     ..._users.asMap().entries.map((entry) {
                       final i = entry.key;
                       final u = entry.value;
-                      return ListTile(
-                        dense: true,
-                        leading: Icon(
-                          u['role'] == 'manager'
-                              ? Icons.admin_panel_settings
-                              : Icons.person,
-                        ),
-                        title: Text(u['username']?.toString() ?? ''),
-                        subtitle: Text(
-                          '${u['role'] == 'manager' ? 'مدير' : 'موظف'} • ${u['active'] == false ? 'معطّل' : 'نشط'}',
-                        ),
-                        trailing: u['role'] == 'manager'
-                            ? null
-                            : Wrap(
-                                children: [
-                                  IconButton(
-                                    tooltip: 'الصلاحيات',
-                                    icon: const Icon(Icons.tune),
-                                    onPressed: () => _editPermissions(i),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'تغيير كلمة المرور',
-                                    icon: const Icon(Icons.lock_reset),
-                                    onPressed: () => _changePassword(i),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'ربط جهاز جديد',
-                                    icon: const Icon(Icons.bluetooth_searching),
-                                    onPressed: u['active'] == false
-                                        ? null
-                                        : () => widget.onLinkNewDevice(
-                                            u['username'].toString(),
-                                          ),
-                                  ),
-                                  IconButton(
-                                    tooltip: u['active'] == false
-                                        ? 'تفعيل الحساب'
-                                        : 'تعطيل الحساب',
-                                    icon: Icon(
-                                      u['active'] == false
-                                          ? Icons.person_off
-                                          : Icons.person,
-                                    ),
-                                    onPressed: () => _toggleActive(i),
-                                  ),
-                                ],
+                      return Card(
+                        margin: const EdgeInsets.symmetric(vertical: 6),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ListTile(
+                              dense: true,
+                              leading: Icon(
+                                u['role'] == 'manager'
+                                    ? Icons.admin_panel_settings
+                                    : Icons.person,
                               ),
+                              title: Text(
+                                u['username']?.toString() ?? '',
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                textDirection: TextDirection.ltr,
+                              ),
+                              subtitle: Text(
+                                '${u['role'] == 'manager' ? 'مدير' : 'موظف'} • ${u['active'] == false ? 'معطّل' : 'نشط'}',
+                              ),
+                            ),
+                            if (u['role'] != 'manager')
+                              Padding(
+                                padding: const EdgeInsetsDirectional.fromSTEB(
+                                  8,
+                                  0,
+                                  8,
+                                  8,
+                                ),
+                                child: Wrap(
+                                  alignment: WrapAlignment.center,
+                                  spacing: 4,
+                                  runSpacing: 4,
+                                  children: [
+                                    TextButton.icon(
+                                      icon: const Icon(Icons.tune, size: 18),
+                                      label: const Text('الصلاحيات'),
+                                      onPressed: () => _editPermissions(i),
+                                    ),
+                                    TextButton.icon(
+                                      icon: const Icon(
+                                        Icons.bluetooth_searching,
+                                        size: 18,
+                                      ),
+                                      label: const Text('تغيير الجهاز'),
+                                      onPressed: u['active'] == false
+                                          ? null
+                                          : () => widget.onLinkNewDevice(
+                                              u['username'].toString(),
+                                            ),
+                                    ),
+                                    TextButton.icon(
+                                      icon: Icon(
+                                        u['active'] == false
+                                            ? Icons.person
+                                            : Icons.person_off,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        u['active'] == false
+                                            ? 'تفعيل الحساب'
+                                            : 'تعطيل الحساب',
+                                      ),
+                                      onPressed: () => _toggleActive(i),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
                       );
                     }),
                     const Divider(),
