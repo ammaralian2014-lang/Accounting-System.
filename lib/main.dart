@@ -9932,7 +9932,6 @@ class _HomePageState extends State<HomePage> {
                         ),
                         pw.Text(
                           '$dateText  $timeText',
-                          textDirection: pw.TextDirection.ltr,
                           style: pw.TextStyle(font: font, fontSize: smallSize, color: invoiceBodyColor, fontWeight: invoiceBodyBold ? pw.FontWeight.bold : pw.FontWeight.normal),
                         ),
                       ],
@@ -10399,7 +10398,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   pw.Widget _receiptTotalPair(pw.Font font, String firstLabel, String firstValue, String secondLabel, String secondValue, double size, {double spacing = 2, bool boldFirst = false, bool boldSecond = false, PdfColor? color}) {
-    pw.Widget cell(String label, String value, bool bold) => pw.Expanded(child: pw.Text('$label: $value', textDirection: pw.TextDirection.rtl, maxLines: 1, style: pw.TextStyle(font: font, fontSize: size, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal, color: color ?? PdfColors.grey900)));
+    pw.Widget cell(String label, String value, bool bold) => pw.Expanded(child: pw.Text('$label: $value', maxLines: 1, style: pw.TextStyle(font: font, fontSize: size, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal, color: color ?? PdfColors.grey900)));
     return pw.Padding(padding: pw.EdgeInsets.symmetric(vertical: spacing / 2), child: pw.Row(textDirection: pw.TextDirection.rtl, children: [cell(firstLabel, firstValue, boldFirst), pw.SizedBox(width: 4), cell(secondLabel, secondValue, boldSecond)]));
   }
 
@@ -13007,7 +13006,6 @@ class _HomePageState extends State<HomePage> {
             alignment: boxAlignment,
             child: pw.Text(
               parts[i],
-              textDirection: pw.TextDirection.rtl,
               textAlign: textAlign,
               style: pw.TextStyle(
                 font: arabicFont,
@@ -13033,7 +13031,6 @@ class _HomePageState extends State<HomePage> {
       padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 7),
       child: pw.Text(
         value,
-        textDirection: pw.TextDirection.rtl,
         style: pw.TextStyle(
           font: arabicFont,
           fontSize: header ? 10 : 9,
