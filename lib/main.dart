@@ -9726,15 +9726,18 @@ class _HomePageState extends State<HomePage> {
         .clamp(0.0, double.infinity)
         .toDouble();
     final totalRemaining = remainingPrevious + currentBalance;
-    final fontData = await rootBundle.load(
-      'assets/fonts/NotoSansArabic-Regular.ttf',
-    );
-    final font = pw.Font.ttf(fontData);
     final doc = pw.Document();
     // A4 is the reference scale for invoice typography.
     final selectedPaper = paperSize ?? (a4Pdf ? 'a4' : (settings['invoicePaperSize']?.toString() ?? '80'));
     final paperWidthMm = selectedPaper == '58' ? 58.0 : 80.0;
     a4Pdf = selectedPaper == 'a4' || selectedPaper == 'a5';
+    final thermalPaper = selectedPaper == '58' || selectedPaper == '80';
+    final fontData = await rootBundle.load(
+      thermalPaper
+          ? 'assets/fonts/NotoKufiArabic[wght].ttf'
+          : 'assets/fonts/NotoSansArabic-Regular.ttf',
+    );
+    final font = pw.Font.ttf(fontData);
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
     final compact = !a4Pdf && paperWidthMm == 58;
     final paperScale = switch (selectedPaper) { 'a4' => 1.0, 'a5' => 0.86, '80' => 0.76, '58' => 0.66, _ => 1.0 };
