@@ -16262,15 +16262,19 @@ class _HomePageState extends State<HomePage> {
     final footerController = TextEditingController(
       text: (footer['content'] ?? 'شكراً لثقتكم بـ{اسم النشاط التجاري}').toString(),
     );
+// Keep every invoice font setting inside the shared 6–36 pt range.
+    double invoiceFontValue(num? value, double fallback) =>
+        (value?.toDouble() ?? fallback).clamp(6.0, 36.0).toDouble();
     final fontValues = <String, double>{
-      'storeTitle': (fonts['storeTitle'] as num?)?.toDouble() ?? 15,
-      'header': (fonts['header'] as num?)?.toDouble() ?? 8.5,
-      'details': (fonts['details'] as num?)?.toDouble() ?? 8.5,
-      'table': (fonts['table'] as num?)?.toDouble() ?? 7.5,
-      'totals': (fonts['totals'] as num?)?.toDouble() ?? 8.5,
-      'footer': (fonts['footer'] as num?)?.toDouble() ??
-          (footer['fontSize'] as num?)?.toDouble() ??
-          10.0,
+      'storeTitle': invoiceFontValue(fonts['storeTitle'] as num?, 15),
+      'header': invoiceFontValue(fonts['header'] as num?, 8.5),
+      'details': invoiceFontValue(fonts['details'] as num?, 8.5),
+      'table': invoiceFontValue(fonts['table'] as num?, 7.5),
+      'totals': invoiceFontValue(fonts['totals'] as num?, 8.5),
+      'footer': invoiceFontValue(
+        fonts['footer'] as num? ?? footer['fontSize'] as num?,
+        10.0,
+      ),
     };
     var headerAlignment = (header['alignment'] ?? 'وسط').toString();
     var footerAlignment = (footer['alignment'] ?? 'وسط').toString();
@@ -16408,19 +16412,22 @@ class _HomePageState extends State<HomePage> {
                   Slider(value: totalsSpacing, min: 0, max: 12, divisions: 24, label: totalsSpacing.toStringAsFixed(1), onChanged: (v) => refresh(() => totalsSpacing = v)),
                   const Text('أحجام الخطوط (مرجع A4)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   ...[
-                    ('storeTitle', 'اسم المتجر', 8.0, 22.0),
-                    ('header', 'بيانات المتجر', 5.5, 16.0),
-                    ('details', 'معلومات الفاتورة', 6.0, 16.0),
-                    ('table', 'جدول الأصناف', 5.0, 14.0),
-                    ('totals', 'الإجماليات', 5.5, 16.0),
-                    ('footer', 'تذييل الفاتورة', 7.0, 16.0),
+                    ('storeTitle', 'اسم المتجر'),
+                    ('header', 'بيانات المتجر'),
+                    ('details', 'معلومات الفاتورة'),
+                    ('table', 'جدول الأصناف'),
+                    ('totals', 'الإجماليات'),
+                    ('footer', 'تذييل الفاتورة'),
                   ].map((entry) => Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(children: [Text(entry.$2), const Spacer(), Text(fontValues[entry.$1]!.toStringAsFixed(1))]),
                       Slider(
-                        value: fontValues[entry.$1]!.clamp(entry.$3, entry.$4).toDouble(),
-                        min: entry.$3, max: entry.$4, divisions: ((entry.$4 - entry.$3) * 2).round(),
+                        value: fontValues[entry.$1]!.clamp(6.0, 36.0).toDouble(),
+                        min: 6,
+                        max: 36,
+                        divisions: 60,
+                        label: fontValues[entry.$1]!.toStringAsFixed(1),
                         onChanged: (v) => refresh(() => fontValues[entry.$1] = v),
                       ),
                     ],
