@@ -9734,7 +9734,7 @@ class _HomePageState extends State<HomePage> {
     final thermalPaper = selectedPaper == '58' || selectedPaper == '80';
     final fontData = await rootBundle.load(
       thermalPaper
-          ? 'assets/fonts/NotoKufiArabic[wght].ttf'
+          ? 'assets/fonts/NotoNaskhArabicUI-Regular.ttf'
           : 'assets/fonts/NotoSansArabic-Regular.ttf',
     );
     final font = pw.Font.ttf(fontData);
