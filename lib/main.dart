@@ -9781,7 +9781,6 @@ class _HomePageState extends State<HomePage> {
     final font = pw.Font.ttf(fontData);
     final boldFont = pw.Font.ttf(boldFontData);
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
-    final compact = !a4Pdf && paperWidthMm == 58;
     // All typography, spacing and the content width derive from this one scale.
     final paperScale = _invoicePaperScale(selectedPaper);
     double scaledMetric(double value) => value * paperScale;
