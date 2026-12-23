@@ -10239,7 +10239,6 @@ class _HomePageState extends State<HomePage> {
     if (paperSize == 'a5') return PdfPageFormat.a5;
 
     final compact = paperSize == '58';
-    final scale = _invoicePaperScale(paperSize);
     final rollHeightMm = _invoiceRollHeightMm(invoice, paperSize);
     final margin = _invoicePaperMarginMm(paperSize) * PdfPageFormat.mm;
     return PdfPageFormat(
