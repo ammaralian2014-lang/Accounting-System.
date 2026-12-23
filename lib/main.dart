@@ -9700,7 +9700,9 @@ class _HomePageState extends State<HomePage> {
       return sum + 12.0 + (rowSpacing * 2) +
           (nameLength / (compact ? 16.0 : 25.0)).ceil() * 3.5;
     });
-    return baseHeight * _invoicePaperScale(paperSize);
+    // Roll height is a physical paper dimension; do not scale it with
+    // typography or width, otherwise the receipt is split into short pages.
+    return baseHeight;
   }
 
   Future<Uint8List> buildSalesInvoicePdf(
@@ -9781,14 +9783,17 @@ class _HomePageState extends State<HomePage> {
     final font = pw.Font.ttf(fontData);
     final boldFont = pw.Font.ttf(boldFontData);
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
-    // All typography, spacing and the content width derive from this one scale.
+    // Thermal page dimensions are physical millimetres. Keep the existing
+    // typography scale, but size the content to the real printable roll width.
     final paperScale = _invoicePaperScale(selectedPaper);
     double scaledMetric(double value) => value * paperScale;
-    final layoutWidth = 420.0 * paperScale;
     final rollHeightMm = _invoiceRollHeightMm(invoice, selectedPaper);
     final margin = a4Pdf
         ? 24.0
         : _invoicePaperMarginMm(selectedPaper) * PdfPageFormat.mm;
+    final layoutWidth = thermalPaper
+        ? paperWidth - (margin * 2)
+        : 420.0 * paperScale;
     final invoiceFonts = settings['invoiceFontSizes'] is Map ? Map<String, dynamic>.from(settings['invoiceFontSizes'] as Map) : <String, dynamic>{};
     double invoiceFont(String key, double fallback, double min, double max) => ((invoiceFonts[key] as num?)?.toDouble() ?? fallback).clamp(min, max).toDouble();
     double scaledInvoiceFont(String key, double fallback, double min, double max) => (invoiceFont(key, fallback, min, max) * paperScale).clamp(min * paperScale, max * paperScale).toDouble();
