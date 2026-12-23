@@ -9785,7 +9785,11 @@ class _HomePageState extends State<HomePage> {
     final paperWidth = paperWidthMm * PdfPageFormat.mm;
     // Thermal page dimensions are physical millimetres. Keep the existing
     // typography scale, but size the content to the real printable roll width.
-    final paperScale = _invoicePaperScale(selectedPaper);
+    // Thermal receipts use a dedicated readable scale, distinct from A4/A5.
+    // 58mm remains more compact than 80mm while retaining real roll dimensions.
+    final paperScale = thermalPaper
+        ? (selectedPaper == '58' ? 0.56 : 0.80)
+        : _invoicePaperScale(selectedPaper);
     double scaledMetric(double value) => value * paperScale;
     final rollHeightMm = _invoiceRollHeightMm(invoice, selectedPaper);
     final margin = a4Pdf
@@ -10329,7 +10333,12 @@ class _HomePageState extends State<HomePage> {
                 canChangeOrientation: true,
                 canChangePageFormat: true,
                 canDebug: false,
-                maxPageWidth: 620,
+                // PdfPreview otherwise expands narrow rolls to the full screen width.
+                maxPageWidth: selectedPaper == '58'
+                    ? 180
+                    : selectedPaper == '80'
+                    ? 250
+                    : 620,
                 previewPageMargin: const EdgeInsets.all(14),
                 padding: const EdgeInsets.fromLTRB(12, 14, 12, 18),
                 scrollViewDecoration: const BoxDecoration(
