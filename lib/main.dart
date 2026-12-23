@@ -7706,8 +7706,8 @@ class _HomePageState extends State<HomePage> {
             title: Text(title),
             actions: [
               IconButton(
-                tooltip: 'طباعة / PDF',
-                icon: const Icon(Icons.picture_as_pdf_outlined),
+                tooltip: 'طباعة',
+                icon: const Icon(Icons.print_outlined),
                 onPressed: () => printPdfReport(
                   title,
                   lines,
@@ -7901,8 +7901,8 @@ class _HomePageState extends State<HomePage> {
                 title: Text(title),
                 actions: [
                   IconButton(
-                    tooltip: 'طباعة / PDF',
-                    icon: const Icon(Icons.picture_as_pdf_outlined),
+                    tooltip: 'طباعة',
+                    icon: const Icon(Icons.print_outlined),
                     onPressed: () => printPdfReport(
                       title,
                       lines,
@@ -12895,11 +12895,27 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Future<void> printPdfReport(
+  PdfPageFormat reportPageFormat(String paperSize) {
+    switch (paperSize) {
+      case 'a4':
+        return PdfPageFormat.a4;
+      case 'a5':
+        return PdfPageFormat.a5;
+      case '58':
+        return PdfPageFormat(58 * PdfPageFormat.mm, 500 * PdfPageFormat.mm,
+            marginAll: 4 * PdfPageFormat.mm);
+      default:
+        return PdfPageFormat(80 * PdfPageFormat.mm, 500 * PdfPageFormat.mm,
+            marginAll: 5 * PdfPageFormat.mm);
+    }
+  }
+
+  Future<Uint8List> buildReportPdf(
     String title,
     List<String> lines,
     DateTime start,
     DateTime end,
+    String paperSize,
   ) async {
     final fontData = await rootBundle.load(
       'assets/fonts/NotoSansArabic-Regular.ttf',
@@ -12910,15 +12926,14 @@ class _HomePageState extends State<HomePage> {
     for (final line in lines) {
       final separator = line.indexOf(':');
       if (separator > 0 && separator < line.length - 1) {
-        rows.add([
-          line.substring(0, separator).trim(),
-          line.substring(separator + 1).trim(),
-        ]);
+        rows.add([line.substring(0, separator).trim(),
+          line.substring(separator + 1).trim()]);
       } else {
         rows.add([line.trim(), '']);
       }
     }
-
+    final thermal = paperSize == '58' || paperSize == '80';
+    final fontScale = paperSize == '58' ? .78 : paperSize == '80' ? .9 : 1.0;
     final headerConfig = Map<String, dynamic>.from(
       settings['reportPrintHeader'] is Map
           ? settings['reportPrintHeader'] as Map
@@ -12929,220 +12944,244 @@ class _HomePageState extends State<HomePage> {
           ? settings['reportPrintFooter'] as Map
           : <String, dynamic>{},
     );
-    final headerTemplate =
-        (headerConfig['content'] ??
-                '{اسم النشاط التجاري}\nالعنوان: {العنوان}\nالهاتف: {الهاتف}')
-            .toString();
-    final footerTemplate =
-        (footerConfig['content'] ?? 'صفحة {صفحة} من {عدد الصفحات}').toString();
-    final headerFontSize =
-        (headerConfig['fontSize'] as num?)?.toDouble() ?? 9.0;
-    final footerFontSize =
-        (footerConfig['fontSize'] as num?)?.toDouble() ?? 8.0;
-    final headerLineSpacing =
-        (headerConfig['lineSpacing'] as num?)?.toDouble() ?? 3.0;
-    final footerLineSpacing =
-        (footerConfig['lineSpacing'] as num?)?.toDouble() ?? 2.0;
-    final headerLineCount = headerTemplate.split('\n').length;
-    final footerLineCount = footerTemplate.split('\n').length;
-    final headerMargin =
-        (headerLineCount * headerFontSize +
-                (headerLineCount - 1) * headerLineSpacing +
-                24)
-            .clamp(72.0, 190.0)
-            .toDouble();
-    final footerMargin =
-        (footerLineCount * footerFontSize +
-                (footerLineCount - 1) * footerLineSpacing +
-                24)
-            .clamp(62.0, 150.0)
-            .toDouble();
-
-    String replacePrintTokens(
-      String template, {
-      int? pageNumber,
-      int? pagesCount,
-    }) {
-      final printedAt = DateTime.now()
-          .toIso8601String()
-          .substring(0, 16)
-          .replaceFirst('T', ' ');
+    final headerTemplate = (headerConfig['content'] ??
+        '{اسم النشاط التجاري}\\nالعنوان: {العنوان}\\nالهاتف: {الهاتف}').toString();
+    final footerTemplate = (footerConfig['content'] ??
+        'صفحة {صفحة} من {عدد الصفحات}').toString();
+    String replacePrintTokens(String template, {int? pageNumber, int? pagesCount}) {
+      final printedAt = DateTime.now().toIso8601String()
+          .substring(0, 16).replaceFirst('T', ' ');
       return template
-          .replaceAll(
-            '{اسم النشاط التجاري}',
-            (settings['storeName'] ?? 'اسم النشاط التجاري').toString(),
-          )
+          .replaceAll('{اسم النشاط التجاري}', (settings['storeName'] ?? 'اسم النشاط التجاري').toString())
           .replaceAll('{الهاتف}', (settings['storePhone'] ?? '').toString())
           .replaceAll('{العنوان}', (settings['storeAddress'] ?? '').toString())
           .replaceAll('{عنوان التقرير}', title)
-          .replaceAll(
-            '{الفترة}',
-            '${start.toIso8601String().substring(0, 10)} إلى ${end.toIso8601String().substring(0, 10)}',
-          )
+          .replaceAll('{الفترة}', '${start.toIso8601String().substring(0, 10)} إلى ${end.toIso8601String().substring(0, 10)}')
           .replaceAll('{تاريخ الطباعة}', printedAt)
           .replaceAll('{صفحة}', pageNumber?.toString() ?? '')
           .replaceAll('{عدد الصفحات}', pagesCount?.toString() ?? '');
     }
-
     PdfColor pdfColor(String value) {
       try {
         final hex = value.replaceAll('#', '').trim();
         final parsed = int.parse(hex, radix: 16);
-        return PdfColor(
-          ((parsed >> 16) & 255) / 255,
-          ((parsed >> 8) & 255) / 255,
-          (parsed & 255) / 255,
-        );
+        return PdfColor(((parsed >> 16) & 255) / 255,
+            ((parsed >> 8) & 255) / 255, (parsed & 255) / 255);
       } catch (_) {
         return PdfColors.grey700;
       }
     }
-
-    pw.Widget printDecoration(
-      String template,
-      Map<String, dynamic> config, {
-      int? pageNumber,
-      int? pagesCount,
-    }) {
-      final fontSize = (config['fontSize'] as num?)?.toDouble() ?? 9.0;
-      final lineSpacing = (config['lineSpacing'] as num?)?.toDouble() ?? 2.0;
+    pw.Widget decoration(String template, Map<String, dynamic> config,
+        {int? pageNumber, int? pagesCount}) {
+      final size = ((config['fontSize'] as num?)?.toDouble() ?? 9.0) * fontScale;
+      final spacing = (config['lineSpacing'] as num?)?.toDouble() ?? 2.0;
       final alignment = (config['alignment'] ?? 'وسط').toString();
-      final color = pdfColor((config['color'] ?? '#666666').toString());
-      final boxAlignment = alignment == 'يمين'
-          ? pw.Alignment.centerRight
-          : alignment == 'يسار'
-          ? pw.Alignment.centerLeft
-          : pw.Alignment.center;
-      final textAlign = alignment == 'يمين'
-          ? pw.TextAlign.right
-          : alignment == 'يسار'
-          ? pw.TextAlign.left
-          : pw.TextAlign.center;
-      final text = replacePrintTokens(
-        template,
-        pageNumber: pageNumber,
-        pagesCount: pagesCount,
-      );
-      final parts = text.split('\n');
-      final children = <pw.Widget>[];
-      for (var i = 0; i < parts.length; i++) {
-        if (i > 0) children.add(pw.SizedBox(height: lineSpacing));
-        children.add(
-          pw.Align(
-            alignment: boxAlignment,
-            child: pw.Text(
-              parts[i],
-              textAlign: textAlign,
-              style: pw.TextStyle(
-                font: arabicFont,
-                fontSize: fontSize,
-                color: color,
-              ),
-            ),
-          ),
-        );
-      }
-      return pw.Container(
-        alignment: boxAlignment,
-        child: pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-          mainAxisSize: pw.MainAxisSize.min,
-          children: children,
-        ),
-      );
+      final align = alignment == 'يمين' ? pw.Alignment.centerRight
+          : alignment == 'يسار' ? pw.Alignment.centerLeft : pw.Alignment.center;
+      final textAlign = alignment == 'يمين' ? pw.TextAlign.right
+          : alignment == 'يسار' ? pw.TextAlign.left : pw.TextAlign.center;
+      final parts = replacePrintTokens(template, pageNumber: pageNumber,
+          pagesCount: pagesCount).split('\\n');
+      return pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+        mainAxisSize: pw.MainAxisSize.min,
+        children: [for (var i = 0; i < parts.length; i++) ...[
+          if (i > 0) pw.SizedBox(height: spacing),
+          pw.Align(alignment: align, child: pw.Text(parts[i],
+            textAlign: textAlign,
+            style: pw.TextStyle(font: arabicFont, fontSize: size,
+              color: pdfColor((config['color'] ?? '#666666').toString())))),
+        ]]);
     }
-
-    pw.Widget pdfCell(String value, {bool header = false}) => pw.Container(
+    pw.Widget cell(String value, {bool header = false}) => pw.Container(
       alignment: pw.Alignment.centerRight,
-      padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-      child: pw.Text(
-        value,
-        style: pw.TextStyle(
-          font: arabicFont,
-          fontSize: header ? 10 : 9,
-          fontWeight: header ? pw.FontWeight.bold : pw.FontWeight.normal,
-        ),
-      ),
-    );
+      padding: pw.EdgeInsets.symmetric(horizontal: thermal ? 3 : 8,
+          vertical: thermal ? 4 : 7),
+      child: pw.Text(value, textDirection: pw.TextDirection.rtl,
+        style: pw.TextStyle(font: arabicFont,
+          fontSize: (header ? 10 : 9) * fontScale,
+          fontWeight: header ? pw.FontWeight.bold : pw.FontWeight.normal)));
+    doc.addPage(pw.MultiPage(
+      pageFormat: reportPageFormat(paperSize),
+      margin: EdgeInsets.zero,
+      theme: pw.ThemeData.withFont(base: arabicFont, bold: arabicFont),
+      header: (_) => pw.Padding(
+        padding: pw.EdgeInsets.fromLTRB(thermal ? 3 : 28, thermal ? 8 : 16,
+            thermal ? 3 : 28, 8),
+        child: decoration(headerTemplate, headerConfig)),
+      footer: (ctx) => pw.Padding(
+        padding: pw.EdgeInsets.fromLTRB(thermal ? 3 : 28, 4,
+            thermal ? 3 : 28, thermal ? 8 : 16),
+        child: decoration(footerTemplate, footerConfig,
+            pageNumber: ctx.pageNumber, pagesCount: ctx.pagesCount)),
+      build: (ctx) => [
+        pw.Directionality(textDirection: pw.TextDirection.rtl,
+          child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: [
+              pw.Center(child: pw.Text(title, textAlign: pw.TextAlign.center,
+                style: pw.TextStyle(font: arabicFont,
+                  fontSize: 15 * fontScale, fontWeight: pw.FontWeight.bold))),
+              pw.SizedBox(height: 4),
+              pw.Center(child: pw.Text(
+                'الفترة: ${start.toIso8601String().substring(0, 10)} إلى ${end.toIso8601String().substring(0, 10)}',
+                style: pw.TextStyle(font: arabicFont, fontSize: 9 * fontScale))),
+              pw.SizedBox(height: thermal ? 6 : 14),
+            ])),
+        pw.Directionality(textDirection: pw.TextDirection.rtl,
+          child: pw.Table(
+            border: pw.TableBorder.all(color: PdfColors.grey400, width: .6),
+            columnWidths: {0: const pw.FlexColumnWidth(2),
+              1: const pw.FlexColumnWidth(1.25)},
+            children: [
+              pw.TableRow(decoration: const pw.BoxDecoration(
+                color: PdfColor(.94, .92, .87)),
+                children: [cell('القيمة / التفاصيل', header: true),
+                  cell('البيان', header: true)]),
+              ...rows.map((row) => pw.TableRow(
+                children: [cell(row[1]), cell(row[0])])),
+            ])),
+      ],
+    ));
+    return doc.save();
+  }
 
-    doc.addPage(
-      pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: pw.EdgeInsets.fromLTRB(28, headerMargin, 28, footerMargin),
-        theme: pw.ThemeData.withFont(base: arabicFont, bold: arabicFont),
-        header: (context) => printDecoration(headerTemplate, headerConfig),
-        footer: (context) => printDecoration(
-          footerTemplate,
-          footerConfig,
-          pageNumber: context.pageNumber,
-          pagesCount: context.pagesCount,
-        ),
-        build: (context) => [
-          pw.Directionality(
-            textDirection: pw.TextDirection.rtl,
-            child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-              children: [
-                pw.Center(
-                  child: pw.Text(
-                    title,
-                    style: pw.TextStyle(
-                      font: arabicFont,
-                      fontSize: 15,
-                      fontWeight: pw.FontWeight.bold,
-                    ),
-                  ),
-                ),
-                pw.SizedBox(height: 4),
-                pw.Center(
-                  child: pw.Text(
-                    'الفترة: ${start.toIso8601String().substring(0, 10)} إلى ${end.toIso8601String().substring(0, 10)}',
-                    style: pw.TextStyle(font: arabicFont, fontSize: 9),
-                  ),
-                ),
-                pw.Center(
-                  child: pw.Text(
-                    'تاريخ الطباعة: ${DateTime.now().toIso8601String().substring(0, 16).replaceFirst('T', ' ')}',
-                    style: pw.TextStyle(
-                      font: arabicFont,
-                      fontSize: 8,
-                      color: PdfColors.grey700,
-                    ),
-                  ),
-                ),
-                pw.SizedBox(height: 14),
-              ],
-            ),
+  Future<void> printPdfReport(
+    String title, List<String> lines, DateTime start, DateTime end,
+  ) async {
+    var selectedPaper = (settings['invoicePaperSize'] ?? 'a4').toString();
+    if (!const ['a4', 'a5', '58', '80'].contains(selectedPaper)) {
+      selectedPaper = 'a4';
+    }
+    String paperFor(PdfPageFormat format) {
+      if ((format.width - PdfPageFormat.a4.width).abs() < 2) return 'a4';
+      if ((format.width - PdfPageFormat.a5.width).abs() < 2) return 'a5';
+      return format.width < 65 * PdfPageFormat.mm ? '58' : '80';
+    }
+    final reportName = '${title.replaceAll(RegExp(r'[^\\w\\u0600-\\u06FF-]'), '_')}.pdf';
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => StatefulBuilder(builder: (previewContext, refresh) =>
+        Scaffold(
+          backgroundColor: const Color(0xFFE5E5E5),
+          appBar: AppBar(
+            backgroundColor: const Color(0xFF171717),
+            foregroundColor: Colors.white,
+            title: const Text('معاينة وتصدير التقرير'),
+            centerTitle: true,
           ),
-          pw.Directionality(
-            textDirection: pw.TextDirection.rtl,
-            child: pw.Table(
-              border: pw.TableBorder.all(color: PdfColors.grey400, width: .6),
-              columnWidths: {
-                0: const pw.FlexColumnWidth(2),
-                1: const pw.FlexColumnWidth(1.25),
-              },
-              children: [
-                pw.TableRow(
-                  decoration: const pw.BoxDecoration(
-                    color: PdfColor(.94, .92, .87),
-                  ),
-                  children: [
-                    pdfCell('القيمة / التفاصيل', header: true),
-                    pdfCell('البيان', header: true),
-                  ],
-                ),
-                ...rows.map(
-                  (row) =>
-                      pw.TableRow(children: [pdfCell(row[1]), pdfCell(row[0])]),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-    await Printing.layoutPdf(onLayout: (_) async => doc.save());
+          body: SafeArea(child: PdfPreview(
+            key: ValueKey(selectedPaper),
+            initialPageFormat: reportPageFormat(selectedPaper),
+            pageFormats: {'A4': PdfPageFormat.a4, 'A5': PdfPageFormat.a5,
+              '58 mm': reportPageFormat('58'), '80 mm': reportPageFormat('80')},
+            build: (_) => buildReportPdf(title, lines, start, end, selectedPaper),
+            allowPrinting: false, allowSharing: true,
+            canChangeOrientation: false, canChangePageFormat: true,
+            canDebug: false,
+            maxPageWidth: selectedPaper == '58' ? 180
+                : selectedPaper == '80' ? 250 : 620,
+            previewPageMargin: const EdgeInsets.all(14),
+            padding: const EdgeInsets.fromLTRB(12, 14, 12, 18),
+            scrollViewDecoration: const BoxDecoration(color: Color(0xFFE5E5E5)),
+            onPageFormatChanged: (format) {
+              final next = paperFor(format);
+              if (next != selectedPaper) refresh(() => selectedPaper = next);
+            },
+            pdfFileName: reportName,
+            actionBarTheme: const PdfActionBarTheme(
+              backgroundColor: Color(0xFF805B08), iconColor: Colors.white,
+              height: 64, elevation: 0, alignment: WrapAlignment.spaceAround),
+            actions: [
+              IconButton(tooltip: 'حفظ PDF', icon: const Icon(Icons.save_alt),
+                onPressed: () async {
+                  try {
+                    final bytes = await buildReportPdf(title, lines, start, end, selectedPaper);
+                    await FilePicker.platform.saveFile(dialogTitle: 'حفظ التقرير PDF',
+                      fileName: reportName, bytes: bytes, type: FileType.custom,
+                      allowedExtensions: const ['pdf']);
+                  } catch (error) {
+                    if (previewContext.mounted) ScaffoldMessenger.of(previewContext)
+                      .showSnackBar(SnackBar(content: Text('تعذر حفظ PDF: $error')));
+                  }
+                }),
+              IconButton(tooltip: 'طباعة', icon: const Icon(Icons.print),
+                onPressed: () async {
+                  final bytes = await buildReportPdf(title, lines, start, end, selectedPaper);
+                  if (settings['invoicePrintMethod'] == 'thermal' &&
+                      (selectedPaper == '58' || selectedPaper == '80')) {
+                    await printReportThermal(bytes, selectedPaper);
+                  } else {
+                    try {
+                      await Printing.layoutPdf(name: reportName,
+                        format: reportPageFormat(selectedPaper),
+                        dynamicLayout: false, onLayout: (_) async => bytes);
+                    } catch (error) { msg('تعذرت طباعة التقرير: $error'); }
+                  }
+                }),
+            ],
+          )),
+        )),
+    ));
+  }
+
+  Future<void> printReportThermal(Uint8List pdfBytes, String paperWidth) async {
+    final connection = settings['invoicePrinterType']?.toString() ?? 'network';
+    final address = settings['invoicePrinterAddress']?.toString().trim() ?? '';
+    final manager = PrinterManager.instance;
+    final printerType = switch (connection) {
+      'bluetooth' => PrinterType.bluetooth,
+      'usb' => PrinterType.usb,
+      _ => PrinterType.network,
+    };
+    try {
+      if (connection != 'usb' && address.isEmpty) {
+        msg('الرجاء الاتصال بالطابعة الحرارية ثم المحاولة مرة أخرى.');
+        return;
+      }
+      bool connected;
+      switch (connection) {
+        case 'bluetooth':
+          connected = await manager.connect(type: printerType,
+            model: BluetoothPrinterInput(
+              name: settings['invoicePrinterName']?.toString(),
+              address: address, isBle: false, autoConnect: true));
+          break;
+        case 'usb':
+          connected = await manager.connect(type: printerType,
+            model: UsbPrinterInput(
+              name: settings['invoicePrinterName']?.toString(),
+              vendorId: settings['invoicePrinterVendorId']?.toString(),
+              productId: settings['invoicePrinterProductId']?.toString()));
+          break;
+        default:
+          final port = int.tryParse(settings['invoicePrinterPort']?.toString() ?? '9100') ?? 9100;
+          connected = await manager.connect(type: printerType,
+            model: TcpPrinterInput(ipAddress: address, port: port));
+      }
+      if (!connected) { msg('تعذر الاتصال بالطابعة الحرارية.'); return; }
+      final profile = await CapabilityProfile.load();
+      final generator = Generator(paperWidth == '58' ? PaperSize.mm58 : PaperSize.mm80, profile);
+      final output = <int>[];
+      var count = 0;
+      await for (final page in Printing.raster(pdfBytes,
+          dpi: paperWidth == '58' ? 168 : 183)) {
+        output.addAll(generator.imageRaster(page.asImage(), align: PosAlign.center));
+        output.addAll(generator.feed(1));
+        count++;
+      }
+      if (count == 0 || output.isEmpty) throw Exception('تعذر تجهيز التقرير للطباعة.');
+      output.addAll(generator.feed(2));
+      output.addAll(generator.cut());
+      if (printerType == PrinterType.bluetooth) {
+        await Future<void>.delayed(const Duration(milliseconds: 1000));
+      }
+      final sent = await manager.send(type: printerType, bytes: output);
+      if (!sent) throw Exception('تعذر إرسال التقرير إلى الطابعة.');
+      await manager.disconnect(type: printerType);
+      msg('تم إرسال التقرير إلى الطابعة الحرارية');
+    } catch (error) {
+      try { await manager.disconnect(type: printerType); } catch (_) {}
+      msg('تعذرت الطباعة الحرارية: $error');
+    }
   }
 
   Future<void> showWithdrawalsReport(String title) async {
