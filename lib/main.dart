@@ -9523,7 +9523,7 @@ class _HomePageState extends State<HomePage> {
       final version = decoded['formatVersion'] is int
           ? decoded['formatVersion'] as int
           : (decoded['version'] is int ? decoded['version'] as int : 0);
-      if (version < 5 || version > 7) {
+      if (version < 5 || version > 8) {
         msg('إصدار ملف النسخة الاحتياطية غير مدعوم');
         return;
       }
@@ -9588,20 +9588,26 @@ class _HomePageState extends State<HomePage> {
         return;
       }
       final validatedSettings = restoredSettings is Map
-          ? {
-              ...defaultSettings(),
-              ...Map<String, dynamic>.from(restoredSettings),
-            }
+          ? {...defaultSettings(), ...Map<String, dynamic>.from(restoredSettings)}
           : defaultSettings();
+      final backupAccounts = decoded['accounts'] is List
+          ? (decoded['accounts'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+          : <Map<String, dynamic>>[];
+      final currentManager = await _currentLoginAccount();
+      final currentUsername = authenticatedUsername.value.trim().toLowerCase();
+      final currentWorkspace = currentManager['workspaceId']?.toString().trim() ?? '';
+      final backupManager = backupAccounts.where((a) => a['role']?.toString() == 'manager' && a['username']?.toString().trim().toLowerCase() == currentUsername).toList();
+      if (version >= 8 && (decoded['accountUsername']?.toString().trim().toLowerCase() != currentUsername || backupManager.length != 1 || backupManager.first['workspaceId']?.toString().trim() != currentWorkspace)) {
+        msg('هذه النسخة لا تخص حساب المدير ومساحة العمل المسجلين حالياً.');
+        return;
+      }
 
       final confirm = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('تأكيد الاستعادة الشاملة'),
           content: const Text(
-            'سيتم استبدال السجلات المحاسبية والإعدادات الحالية بمحتويات النسخة الاحتياطية. '
-            'في النسخ الشاملة ستُستعاد حسابات المدير والموظفين أيضاً. '
-            'لن يتم نقل ترخيص الجهاز أو مدة التجربة إلى هذا الجهاز. هل تريد المتابعة؟',
+            'سيتم استبدال السجلات والإعدادات الحالية. وفي النسخ الحديثة ستُحدّث حسابات المدير والموظفين التابعين لمساحة العمل نفسها فقط. لن تُمس حسابات المديرين الآخرين أو ترخيص الجهاز أو مدة التجربة. هل تريد المتابعة؟',
           ),
           actions: [
             TextButton(
@@ -9641,6 +9647,19 @@ class _HomePageState extends State<HomePage> {
           },
         );
         await saveData();
+        if (version >= 8) {
+          final latestAccounts = (prefs.getStringList(_accountsStorageKey) ?? <String>[]).map((raw) {
+            try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); } catch (_) { return <String, dynamic>{}; }
+          }).where((a) => a.isNotEmpty).toList();
+          final importedAccounts = backupAccounts.where((a) =>
+            (a['role']?.toString() == 'manager' && a['username']?.toString().trim().toLowerCase() == currentUsername) ||
+            (a['role']?.toString() == 'employee' && a['managerUsername']?.toString().trim().toLowerCase() == currentUsername && a['workspaceId']?.toString().trim() == currentWorkspace)
+          ).toList();
+          final importedNames = importedAccounts.map((a) => a['username']?.toString().trim().toLowerCase() ?? '').where((v) => v.isNotEmpty).toSet();
+          latestAccounts.removeWhere((a) => importedNames.contains(a['username']?.toString().trim().toLowerCase()));
+          latestAccounts.addAll(importedAccounts);
+          await prefs.setStringList(_accountsStorageKey, latestAccounts.map(jsonEncode).toList());
+        }
       } catch (writeError) {
         for (final key in data.keys) {
           data[key] = previousData[key]!;
@@ -9660,7 +9679,7 @@ class _HomePageState extends State<HomePage> {
       }
       if (mounted) {
         setState(() {});
-        msg('تمت استعادة بيانات الحساب الحالي وإعداداته فقط.');
+        msg(version >= 8 ? 'تمت استعادة البيانات والإعدادات وحسابات مساحة العمل الحالية.' : 'تمت استعادة بيانات الحساب الحالي وإعداداته فقط.');
       }
     } catch (e) {
       msg('تعذرت الاستعادة: $e');
