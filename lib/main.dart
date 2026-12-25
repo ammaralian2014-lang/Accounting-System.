@@ -1021,8 +1021,13 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
 }
 
 class UserManagementDialog extends StatefulWidget {
-  const UserManagementDialog({super.key, required this.onLinkNewDevice});
+  const UserManagementDialog({
+    super.key,
+    required this.onLinkNewDevice,
+    required this.onDeleteEmployee,
+  });
   final Future<void> Function(String username) onLinkNewDevice;
+  final Future<void> Function(Map<String, dynamic> employee) onDeleteEmployee;
   @override
   State<UserManagementDialog> createState() => _UserManagementDialogState();
 }
@@ -1199,6 +1204,43 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
     await _save();
   }
 
+  Future<void> _deleteEmployee(int index) async {
+    if (authenticatedRole.value != 'manager' ||
+        index < 0 ||
+        index >= _users.length ||
+        _users[index]['role'] == 'manager') {
+      return;
+    }
+    final employee = Map<String, dynamic>.from(_users[index]);
+    final username = employee['username']?.toString() ?? '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('حذف حساب الموظف'),
+        content: Text(
+          'هل تريد حذف الموظف "$username" من قائمة موظفي هذا النشاط؟ '
+          'سيتم إلغاء ربط جهازه ومنعه من المزامنة مع هذا المدير، '
+          'ولا يمكن التراجع عن ذلك.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('حذف الموظف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await widget.onDeleteEmployee(employee);
+    if (!mounted) return;
+    setState(() => _users.removeAt(index));
+  }
+
   @override
   void dispose() {
     super.dispose();
@@ -1287,6 +1329,17 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
                                             : 'تعطيل الحساب',
                                       ),
                                       onPressed: () => _toggleActive(i),
+                                    ),
+                                    TextButton.icon(
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: Colors.red,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 18,
+                                      ),
+                                      label: const Text('حذف'),
+                                      onPressed: () => _deleteEmployee(i),
                                     ),
                                   ],
                                 ),
@@ -2830,6 +2883,66 @@ class _HomePageState extends State<HomePage> {
       'type': 'snapshotEnd',
       'protocol': 1,
     });
+  }
+
+  Future<void> _deleteManagedEmployeeAccount(
+    Map<String, dynamic> employee,
+  ) async {
+    if (authenticatedRole.value != 'manager') return;
+    final prefs = await SharedPreferences.getInstance();
+    final managerUsername = authenticatedUsername.value.trim().toLowerCase();
+    final manager = await _currentLoginAccount();
+    final workspaceId = manager['workspaceId']?.toString().trim() ?? '';
+    final employeeUsername =
+        employee['username']?.toString().trim().toLowerCase() ?? '';
+    final employeeWorkspace =
+        employee['workspaceId']?.toString().trim() ?? '';
+    final employeeManager =
+        employee['managerUsername']?.toString().trim().toLowerCase() ?? '';
+    if (workspaceId.isEmpty ||
+        employeeUsername.isEmpty ||
+        employeeWorkspace != workspaceId ||
+        employeeManager != managerUsername ||
+        employee['role']?.toString() != 'employee') {
+      msg('تعذر حذف الموظف: الحساب لا يتبع لمساحة العمل الحالية.');
+      return;
+    }
+
+    final deviceId = employee['deviceId']?.toString().trim() ?? '';
+    if (deviceId.isNotEmpty) {
+      await _revokeTrustedSyncDevice(deviceId);
+    }
+
+    final accounts = (prefs.getStringList(_accountsStorageKey) ?? <String>[])
+        .map((raw) {
+          try {
+            return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+          } catch (_) {
+            return <String, dynamic>{};
+          }
+        })
+        .where((account) => account.isNotEmpty)
+        .toList();
+    final accountId = employee['accountId']?.toString() ?? '';
+    accounts.removeWhere((account) {
+      if (account['role']?.toString() != 'employee') return false;
+      final sameWorkspace =
+          account['workspaceId']?.toString().trim() == workspaceId;
+      final sameManager =
+          account['managerUsername']?.toString().trim().toLowerCase() ==
+          managerUsername;
+      if (!sameWorkspace || !sameManager) return false;
+      if (accountId.isNotEmpty) {
+        return account['accountId']?.toString() == accountId;
+      }
+      return account['username']?.toString().trim().toLowerCase() ==
+          employeeUsername;
+    });
+    await prefs.setStringList(
+      _accountsStorageKey,
+      accounts.map(jsonEncode).toList(),
+    );
+    msg('تم حذف الموظف وإلغاء ربط جهازه بهذا النشاط.');
   }
 
   Future<void> _revokeTrustedSyncDevice(String deviceId) async {
@@ -17805,6 +17918,7 @@ class _HomePageState extends State<HomePage> {
                     context: context,
                     builder: (_) => UserManagementDialog(
                       onLinkNewDevice: _prepareEmployeeDeviceReplacement,
+                      onDeleteEmployee: _deleteManagedEmployeeAccount,
                     ),
                   ),
                 ),
