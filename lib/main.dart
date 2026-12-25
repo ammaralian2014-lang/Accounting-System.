@@ -1641,6 +1641,10 @@ class _HomePageState extends State<HomePage> {
   final Map<String, Future<void>> _syncMessageChains = {};
   Timer? _syncRetryTimer;
   final Map<String, String> _authorizedSyncConnections = {};
+  final Set<String> _manualSyncActiveConnections = {};
+  final Set<String> _manualSyncLocalFinished = {};
+  final Set<String> _manualSyncRemoteFinished = {};
+  final Map<String, Completer<bool>> _manualSyncWaiters = {};
   // Tracks the claimed device ID from hello even before authorization completes.
   final Map<String, String> _syncConnectionDeviceIds = {};
   final Map<String, String> _pendingPairingCodes = {};
@@ -3213,11 +3217,18 @@ class _HomePageState extends State<HomePage> {
     if (connections.isEmpty) {
       return 'لا يوجد جهاز متصل ومعتمد. تحقق من اتصال البلوتوث أولاً.';
     }
+    final waiters = <Completer<bool>>[];
     var requested = 0;
     final prefs = await SharedPreferences.getInstance();
     final snapshotComplete =
         prefs.getBool(_syncPreferenceKey('initial_snapshot_complete')) == true;
     for (final connectionId in connections) {
+      final waiter = Completer<bool>();
+      _manualSyncWaiters[connectionId] = waiter;
+      _manualSyncActiveConnections.add(connectionId);
+      _manualSyncLocalFinished.remove(connectionId);
+      _manualSyncRemoteFinished.remove(connectionId);
+      waiters.add(waiter);
       try {
         await _bluetoothSync.send(connectionId, {
           'type': 'syncNow',
@@ -3234,12 +3245,57 @@ class _HomePageState extends State<HomePage> {
         requested++;
       } catch (error) {
         debugPrint('Manual sync request failed for $connectionId: $error');
+        if (!waiter.isCompleted) waiter.complete(false);
       }
     }
     if (requested == 0) {
+      for (final connectionId in connections) {
+        _manualSyncActiveConnections.remove(connectionId);
+        _manualSyncWaiters.remove(connectionId);
+      }
       return 'تعذر إرسال طلب المزامنة. تحقق من اتصال البلوتوث وحاول مجدداً.';
     }
-    return 'تم إرسال طلب المزامنة إلى $requested جهاز متصل. انتظر تأكيد الاستلام.';
+    final results = await Future.wait(
+      waiters.map((waiter) => waiter.future.timeout(
+        const Duration(seconds: 45),
+        onTimeout: () => false,
+      )),
+    );
+    for (final connectionId in connections) {
+      _manualSyncActiveConnections.remove(connectionId);
+      _manualSyncLocalFinished.remove(connectionId);
+      _manualSyncRemoteFinished.remove(connectionId);
+      _manualSyncWaiters.remove(connectionId);
+    }
+    if (results.every((success) => success)) {
+      final completedAt = DateTime.now().toUtc().toIso8601String();
+      await prefs.setString(_syncPreferenceKey('last_successful_sync_at'), completedAt);
+      return 'تمت المزامنة بنجاح مع تأكيد استلام وإرسال البيانات.';
+    }
+    return 'لم يكتمل تأكيد المزامنة خلال المهلة المحددة. تحقق من اتصال الجهازين ثم حاول مجدداً.';
+  }
+
+  Future<void> _markManualSyncLocalFinished(String connectionId) async {
+    if (!_manualSyncActiveConnections.contains(connectionId) ||
+        _manualSyncLocalFinished.contains(connectionId)) return;
+    _manualSyncLocalFinished.add(connectionId);
+    try {
+      await _bluetoothSync.send(connectionId, {
+        'type': 'syncFinished',
+        'protocol': 1,
+      });
+    } catch (error) {
+      debugPrint('Could not send sync completion to peer: $error');
+    }
+    _completeManualSyncIfReady(connectionId);
+  }
+
+  void _completeManualSyncIfReady(String connectionId) {
+    if (_manualSyncLocalFinished.contains(connectionId) &&
+        _manualSyncRemoteFinished.contains(connectionId)) {
+      final waiter = _manualSyncWaiters[connectionId];
+      if (waiter != null && !waiter.isCompleted) waiter.complete(true);
+    }
   }
 
   Future<void> _sendPendingSyncOperations(String connectionId) async {
@@ -3270,7 +3326,10 @@ class _HomePageState extends State<HomePage> {
           })
           .take(25)
           .toList();
-      if (pending.isEmpty) return;
+      if (pending.isEmpty) {
+        await _markManualSyncLocalFinished(connectionId);
+        return;
+      }
       for (final operation in pending) {
         operation['status'] = 'sent';
         operation['attempts'] =
@@ -3310,6 +3369,9 @@ class _HomePageState extends State<HomePage> {
     final type = message['type']?.toString();
     if (type == 'syncNow') {
       if (!_authorizedSyncConnections.containsKey(connectionId)) return;
+      _manualSyncActiveConnections.add(connectionId);
+      _manualSyncLocalFinished.remove(connectionId);
+      _manualSyncRemoteFinished.remove(connectionId);
       final prefs = await SharedPreferences.getInstance();
       final snapshotComplete =
           prefs.getBool(_syncPreferenceKey('initial_snapshot_complete')) == true;
@@ -3321,6 +3383,12 @@ class _HomePageState extends State<HomePage> {
       } else {
         await _sendPendingSyncOperations(connectionId);
       }
+      return;
+    }
+    if (type == 'syncFinished') {
+      if (!_authorizedSyncConnections.containsKey(connectionId)) return;
+      _manualSyncRemoteFinished.add(connectionId);
+      _completeManualSyncIfReady(connectionId);
       return;
     }
     if (type == 'verificationResponse' &&
