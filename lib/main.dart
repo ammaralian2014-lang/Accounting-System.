@@ -12973,15 +12973,19 @@ class _HomePageState extends State<HomePage> {
           : alignment == 'يسار' ? pw.TextAlign.left : pw.TextAlign.center;
       final parts = replacePrintTokens(template, pageNumber: pageNumber,
           pagesCount: pagesCount).split('\\n');
-      return pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-        mainAxisSize: pw.MainAxisSize.min,
-        children: [for (var i = 0; i < parts.length; i++) ...[
-          if (i > 0) pw.SizedBox(height: spacing),
-          pw.Align(alignment: align, child: pw.Text(parts[i],
-            textAlign: textAlign,
-            style: pw.TextStyle(font: arabicFont, fontSize: size,
-              color: pdfColor((config['color'] ?? '#666666').toString())))),
-        ]]);
+      return pw.Directionality(
+        textDirection: pw.TextDirection.rtl,
+        child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          mainAxisSize: pw.MainAxisSize.min,
+          children: [for (var i = 0; i < parts.length; i++) ...[
+            if (i > 0) pw.SizedBox(height: spacing),
+            pw.Align(alignment: align, child: pw.Text(parts[i],
+              textDirection: pw.TextDirection.rtl,
+              textAlign: textAlign,
+              style: pw.TextStyle(font: arabicFont, fontSize: size,
+                color: pdfColor((config['color'] ?? '#666666').toString())))),
+          ]]),
+      );
     }
     pw.Widget cell(String value, {bool header = false}) => pw.Container(
       alignment: pw.Alignment.centerRight,
