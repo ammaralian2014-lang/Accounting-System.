@@ -17978,6 +17978,7 @@ class _HomePageState extends State<HomePage> {
             title: const Text('إدارة الحسابات المحلية'),
             content: SizedBox(
               width: 520,
+              height: MediaQuery.sizeOf(context).height * 0.62,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -18070,21 +18071,16 @@ class _HomePageState extends State<HomePage> {
                                               ),
                                             );
                                             if (confirmed != true) return;
-                                            final latest = (prefs.getStringList(_accountsStorageKey) ?? <String>[])
-                                                .map((raw) {
-                                                  try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); }
-                                                  catch (_) { return <String, dynamic>{}; }
-                                                })
-                                                .where((entry) => entry.isNotEmpty)
-                                                .toList();
-                                            final targetName = _normalizeLocalAccountUsername(account['username']);
-                                            final targetId = account['accountId']?.toString() ?? '';
-                                            final targetIndex = latest.indexWhere((entry) =>
-                                              targetId.isNotEmpty
-                                                ? entry['accountId']?.toString() == targetId
-                                                : _normalizeLocalAccountUsername(entry['username']) == targetName &&
-                                                  entry['role']?.toString() == account['role']?.toString()
-                                            );
+                                            final latest = prefs.getStringList(_accountsStorageKey) ?? <String>[];
+                                            final targetFingerprint = jsonEncode(account);
+                                            final targetIndex = latest.indexWhere((raw) {
+                                              try {
+                                                final entry = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+                                                return jsonEncode(entry) == targetFingerprint;
+                                              } catch (_) {
+                                                return false;
+                                              }
+                                            });
                                             if (targetIndex < 0) {
                                               if (dialogContext.mounted) {
                                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -18096,7 +18092,7 @@ class _HomePageState extends State<HomePage> {
                                             latest.removeAt(targetIndex);
                                             final saved = await prefs.setStringList(
                                               _accountsStorageKey,
-                                              latest.map(jsonEncode).toList(),
+                                              latest,
                                             );
                                             if (!saved) {
                                               if (dialogContext.mounted) {
@@ -18107,7 +18103,10 @@ class _HomePageState extends State<HomePage> {
                                               return;
                                             }
                                             refreshDialog(() {
-                                              accounts = latest;
+                                              accounts = latest.map((raw) {
+                                                try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); }
+                                                catch (_) { return <String, dynamic>{}; }
+                                              }).where((entry) => entry.isNotEmpty).toList();
                                               backupConfirmed = false;
                                               keepIndexByName.clear();
                                             });
