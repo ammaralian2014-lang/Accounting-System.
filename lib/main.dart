@@ -18043,9 +18043,13 @@ class _HomePageState extends State<HomePage> {
                                         Radio<int>(
                                           value: index,
                                           groupValue: keepIndex,
-                                          onChanged: (value) {
-                                            if (value != null) refreshDialog(() => keepIndexByName[username] = value);
-                                          },
+                                          onChanged: username == currentUsername
+                                              ? null
+                                              : (value) {
+                                                  if (value != null) {
+                                                    refreshDialog(() => keepIndexByName[username] = value);
+                                                  }
+                                                },
                                         ),
                                       IconButton(
                                         tooltip: isDuplicate
