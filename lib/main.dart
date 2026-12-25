@@ -1049,18 +1049,84 @@ class _UserManagementDialogState extends State<UserManagementDialog> {
         })
         .where((e) => e.isNotEmpty)
         .toList();
-    if (mounted)
+
+    // لا تعرض إلا الموظفين المرتبطين بالمدير ومساحة العمل الحاليين.
+    // الحسابات القديمة أو التي لم تُعتمد بعد تبقى محفوظة، لكنها لا تظهر
+    // في قائمة موظفي أي مدير قبل اكتمال الربط.
+    final managerUsername = authenticatedUsername.value.trim().toLowerCase();
+    final manager = rows.firstWhere(
+      (account) =>
+          account['role']?.toString() == 'manager' &&
+          account['username']?.toString().trim().toLowerCase() ==
+              managerUsername,
+      orElse: () => <String, dynamic>{},
+    );
+    final workspaceId = manager['workspaceId']?.toString().trim() ?? '';
+    final employees = workspaceId.isEmpty
+        ? <Map<String, dynamic>>[]
+        : rows.where((account) {
+            return account['role']?.toString() == 'employee' &&
+                account['managerUsername']
+                        ?.toString()
+                        .trim()
+                        .toLowerCase() ==
+                    managerUsername &&
+                account['workspaceId']?.toString().trim() == workspaceId;
+          }).toList();
+
+    if (mounted) {
       setState(() {
-        _users = rows;
+        _users = employees;
         _loading = false;
       });
+    }
   }
 
   Future<void> _save() async {
     final prefs = await SharedPreferences.getInstance();
+    // ادمج تعديلات الموظفين الظاهرين مع القائمة الكاملة حتى لا يؤدي
+    // حفظ صلاحيات موظف إلى حذف حسابات المديرين أو موظفي مساحات أخرى.
+    final allAccounts = (prefs.getStringList(_accountsStorageKey) ?? [])
+        .map((raw) {
+          try {
+            return Map<String, dynamic>.from(jsonDecode(raw));
+          } catch (_) {
+            return <String, dynamic>{};
+          }
+        })
+        .where((account) => account.isNotEmpty)
+        .toList();
+
+    for (final user in _users) {
+      final accountId = user['accountId']?.toString() ?? '';
+      final username = user['username']?.toString().trim().toLowerCase() ?? '';
+      final managerUsername =
+          user['managerUsername']?.toString().trim().toLowerCase() ?? '';
+      final workspaceId = user['workspaceId']?.toString().trim() ?? '';
+      final index = allAccounts.indexWhere((account) {
+        if (accountId.isNotEmpty &&
+            account['accountId']?.toString() == accountId) {
+          return true;
+        }
+        return account['username']?.toString().trim().toLowerCase() ==
+                username &&
+            account['managerUsername']
+                    ?.toString()
+                    .trim()
+                    .toLowerCase() ==
+                managerUsername &&
+            account['workspaceId']?.toString().trim() == workspaceId;
+      });
+      if (index >= 0) {
+        allAccounts[index] = Map<String, dynamic>.from(user);
+      } else {
+        allAccounts.add(Map<String, dynamic>.from(user));
+      }
+    }
+
     await prefs.setStringList(
       _accountsStorageKey,
-      _users.map(jsonEncode).toList(),
+      allAccounts.map(jsonEncode).toList(),
     );
   }
 
