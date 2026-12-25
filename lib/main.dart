@@ -18040,16 +18040,21 @@ class _HomePageState extends State<HomePage> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       if (isDuplicate)
-                                        Radio<int>(
-                                          value: index,
-                                          groupValue: keepIndex,
-                                          onChanged: username == currentUsername
+                                        IconButton(
+                                          tooltip: isKeepRecord
+                                              ? 'السجل المحدد للاحتفاظ به'
+                                              : 'اختيار هذا السجل للاحتفاظ به',
+                                          icon: Icon(
+                                            isKeepRecord
+                                                ? Icons.radio_button_checked
+                                                : Icons.radio_button_unchecked,
+                                            color: isKeepRecord ? Colors.green : null,
+                                          ),
+                                          onPressed: username == currentUsername || isKeepRecord
                                               ? null
-                                              : (value) {
-                                                  if (value != null) {
-                                                    refreshDialog(() => keepIndexByName[username] = value);
-                                                  }
-                                                },
+                                              : () => refreshDialog(
+                                                    () => keepIndexByName[username] = index,
+                                                  ),
                                         ),
                                       IconButton(
                                         tooltip: isDuplicate
