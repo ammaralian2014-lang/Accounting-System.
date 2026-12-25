@@ -2389,6 +2389,7 @@ class _HomePageState extends State<HomePage> {
     String peerAddress,
     Map<String, dynamic> hello,
   ) async {
+    await _ensureCashPasswordVerifier();
     final prefs = await SharedPreferences.getInstance();
     const secureStorage = FlutterSecureStorage();
     final trustedKey = _syncPreferenceKey('trusted_bluetooth_devices');
@@ -8841,7 +8842,7 @@ class _HomePageState extends State<HomePage> {
 
   bool _cashPasswordIsConfigured() =>
       (settings['cashPasswordHash']?.toString().isNotEmpty ?? false) ||
-      (settings['cashPassword']?.toString().isNotEmpty ?? false);
+      _cashPasswordIsConfigured();
 
   bool _cashPasswordMatches(String entered) {
     final hash = settings['cashPasswordHash']?.toString() ?? '';
@@ -8851,6 +8852,23 @@ class _HomePageState extends State<HomePage> {
     }
     // Backward compatibility for installations that still have a legacy password.
     return entered == (settings['cashPassword']?.toString() ?? '');
+  }
+
+  Future<void> _ensureCashPasswordVerifier() async {
+    final legacy = settings['cashPassword']?.toString() ?? '';
+    final existingHash = settings['cashPasswordHash']?.toString() ?? '';
+    if (legacy.isEmpty || existingHash.isNotEmpty) return;
+    final random = math.Random.secure();
+    final salt = base64Url
+        .encode(List<int>.generate(24, (_) => random.nextInt(256)))
+        .replaceAll('=', '');
+    setState(() {
+      settings['cashPasswordSalt'] = salt;
+      settings['cashPasswordHash'] =
+          sha256.convert(utf8.encode('$salt:$legacy')).toString();
+      settings.remove('cashPassword');
+    });
+    await saveData();
   }
 
   Map<String, dynamic> _businessSettingsForSync() {
