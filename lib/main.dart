@@ -8936,7 +8936,7 @@ class _HomePageState extends State<HomePage> {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: Text(
-          oldPassword.isEmpty
+          !hasOldPassword
               ? 'تعيين كلمة مرور الصندوق'
               : 'تغيير كلمة مرور الصندوق',
         ),
