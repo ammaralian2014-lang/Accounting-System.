@@ -3594,7 +3594,15 @@ class _HomePageState extends State<HomePage> {
           (row) => _syncRecordIdentity(row) == recordId,
         );
         if (action == 'delete') {
-          if (index >= 0) rows.removeAt(index);
+          if (section == 'purchases' || section == 'sales') {
+            // Invoice deletes must remove every item row belonging to the invoice.
+            rows.removeWhere(
+              (row) => row['invoiceId']?.toString() == recordId ||
+                  _syncRecordIdentity(row) == recordId,
+            );
+          } else if (index >= 0) {
+            rows.removeAt(index);
+          }
           if (authenticatedRole.value == 'manager') {
             await _queueRelayedSyncOperation(
               action: 'delete',
@@ -3608,11 +3616,71 @@ class _HomePageState extends State<HomePage> {
           final payload = operation['payload'];
           if (payload is! Map) continue;
           final record = Map<String, dynamic>.from(payload);
-          if (_syncRecordIdentity(record).isEmpty) record['id'] = recordId;
-          if (index >= 0) {
-            rows[index] = record;
+          if (section == 'purchases' || section == 'sales') {
+            final rawInvoiceRows = record['rows'];
+            if (rawInvoiceRows is List) {
+              final invoiceId = record['invoiceId']?.toString().trim().isNotEmpty == true
+                  ? record['invoiceId'].toString()
+                  : recordId;
+              final invoiceRows = rawInvoiceRows
+                  .whereType<Map>()
+                  .map((rawRow) {
+                    final row = Map<String, dynamic>.from(rawRow);
+                    final sharedFields = [
+                      'invoiceId',
+                      'invoiceNumber',
+                      'date',
+                      'party',
+                      'payment',
+                      'paidAmount',
+                      'totalPaidAmount',
+                      'previousDebtPaidAmount',
+                      'invoiceBalance',
+                      'balance',
+                      'discountAmount',
+                      'netTotal',
+                      'previousBalance',
+                      'invoiceTotal',
+                      'createdAt',
+                      'createdBy',
+                      'createdByRole',
+                    ];
+                    row['invoiceId'] ??= invoiceId;
+                    for (final field in sharedFields) {
+                      if (row[field] == null && record[field] != null) {
+                        row[field] = record[field];
+                      }
+                    }
+                    return row;
+                  })
+                  .toList();
+              if (invoiceRows.isEmpty) continue;
+
+              // The wire format is one invoice envelope containing many rows.
+              // Local storage and invoiceGroups expect one record per item row.
+              rows.removeWhere(
+                (row) => row['invoiceId']?.toString() == invoiceId ||
+                    _syncRecordIdentity(row) == recordId,
+              );
+              rows.addAll(invoiceRows);
+              record['invoiceId'] = invoiceId;
+              record['rows'] = invoiceRows;
+            } else {
+              // Backward compatibility for older clients sending a single row.
+              if (_syncRecordIdentity(record).isEmpty) record['id'] = recordId;
+              if (index >= 0) {
+                rows[index] = record;
+              } else {
+                rows.add(record);
+              }
+            }
           } else {
-            rows.add(record);
+            if (_syncRecordIdentity(record).isEmpty) record['id'] = recordId;
+            if (index >= 0) {
+              rows[index] = record;
+            } else {
+              rows.add(record);
+            }
           }
           if (authenticatedRole.value == 'manager') {
             await _queueRelayedSyncOperation(
