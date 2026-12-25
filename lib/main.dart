@@ -205,6 +205,8 @@ final ValueNotifier<Set<int>> employeeAllowedPages = ValueNotifier<Set<int>>({
   ..._defaultEmployeePages,
 });
 
+String _newAccountRecoveryCode() => base64Url.encode(List<int>.generate(16, (_) => math.Random.secure().nextInt(256))).replaceAll('=', '');
+
 String _newPasswordSalt() => List.generate(
   16,
   (_) => math.Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
@@ -634,15 +636,24 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         setState(() => _error = 'اسم المستخدم مستخدم مسبقاً. اختر اسماً آخر.');
     } else {
       final salt = _newPasswordSalt();
+      final recoveryCode = _newAccountRecoveryCode();
+      final recoverySalt = _newPasswordSalt();
       final account = <String, dynamic>{
-        'username': username,
-        'passwordSalt': salt,
+        'username': username, 'passwordSalt': salt,
         'passwordHash': _passwordDigest(created['password']!, salt),
-        'role': 'manager',
-        'active': true,
-        'workspaceId': 'workspace_$username',
+        'recoveryCodeSalt': recoverySalt,
+        'recoveryCodeHash': _passwordDigest(recoveryCode, recoverySalt),
+        'role': 'manager', 'active': true, 'workspaceId': 'workspace_$username',
       };
       await _saveAccounts([...accounts, account]);
+      if (mounted) await showDialog<void>(context: context, barrierDismissible: false, builder: (ctx) => AlertDialog(
+        title: const Text('رمز استرداد الحساب'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('احتفظ بهذا الرمز خارج الهاتف. ستحتاجه عند نسيان كلمة المرور أو استعادة الحساب على هاتف جديد. لن نتمكن من عرضه مرة أخرى.'),
+          const SizedBox(height: 12), SelectableText(recoveryCode, textDirection: TextDirection.ltr, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          OutlinedButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: recoveryCode)), icon: const Icon(Icons.copy), label: const Text('نسخ الرمز')),
+        ]), actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('احتفظت بالرمز'))],
+      ));
       if (mounted) {
         setState(() {
           _user.text = username;
@@ -709,6 +720,78 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
               ? _pagePermissionLabels.keys.toSet()
               : {..._defaultEmployeePages});
     _touch();
+  }
+
+  Future<void> _recoverLocalManagerPassword() async {
+    final username = _user.text.trim().toLowerCase();
+    if (username.isEmpty) { setState(() => _error = 'أدخل اسم المستخدم أولاً.'); return; }
+    final accounts = await _accounts();
+    final index = accounts.indexWhere((a) => a['username']?.toString().toLowerCase() == username && a['role']?.toString() == 'manager');
+    if (index < 0) { setState(() => _error = 'لم يتم العثور على حساب مدير بهذا الاسم على هذا الجهاز.'); return; }
+    final code = TextEditingController(), first = TextEditingController(), second = TextEditingController();
+    final values = await showDialog<List<String>>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('استرداد كلمة مرور المدير'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: code, decoration: const InputDecoration(labelText: 'رمز استرداد الحساب'), textDirection: TextDirection.ltr),
+        TextField(controller: first, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة')),
+        TextField(controller: second, obscureText: true, decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور')),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, [code.text, first.text, second.text]), child: const Text('إعادة التعيين'))],
+    ));
+    if (values == null) { code.dispose(); first.dispose(); second.dispose(); return; }
+    final account = accounts[index], rs = account['recoveryCodeSalt']?.toString() ?? '', rh = account['recoveryCodeHash']?.toString() ?? '';
+    final entered = values[0].replaceAll(RegExp(r'[\\s-]'), '');
+    if (rs.isEmpty || rh.isEmpty || _passwordDigest(entered, rs) != rh) { setState(() => _error = 'رمز الاسترداد غير صحيح أو غير مُعدّ لهذا الحساب.'); }
+    else if (values[1].length < 6 || values[1] != values[2]) { setState(() => _error = 'كلمة المرور يجب أن تكون 6 أحرف على الأقل ومتطابقة.'); }
+    else { final salt = _newPasswordSalt(); account['passwordSalt'] = salt; account['passwordHash'] = _passwordDigest(values[1], salt); await _saveAccounts(accounts); final prefs = await SharedPreferences.getInstance(); await prefs.setBool(_rememberLoginKey, false); await _licenseSecureStorage.delete(key: _savedLoginPasswordKey); if (mounted) setState(() { _pass.clear(); _rememberLogin = false; _error = 'تم تغيير كلمة المرور. سجّل الدخول بالكلمة الجديدة.'; }); }
+    code.dispose(); first.dispose(); second.dispose();
+  }
+
+  Future<void> _restoreAccountBackupBeforeLogin() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['json'], withData: true);
+      if (picked == null || picked.files.single.bytes == null) return;
+      final value = jsonDecode(utf8.decode(picked.files.single.bytes!));
+      if (value is! Map || value['app'] != 'business_accounting_system' || value['data'] is! Map || value['settings'] is! Map || value['accounts'] is! List) { setState(() => _error = 'الملف لا يحتوي نسخة احتياطية حديثة مع حسابات.'); return; }
+      final backup = Map<String, dynamic>.from(value), version = backup['formatVersion'] is int ? backup['formatVersion'] as int : 0;
+      if (version < 8) { setState(() => _error = 'هذه نسخة قديمة لا تتضمن بيانات استرداد الحساب.'); return; }
+      final supplied = backup['integritySha256']?.toString() ?? '', canonical = Map<String, dynamic>.from(backup)..remove('integritySha256');
+      if (supplied.isEmpty || sha256.convert(utf8.encode(jsonEncode(canonical))).toString() != supplied) { setState(() => _error = 'فشل التحقق من سلامة النسخة؛ لم تتغير البيانات.'); return; }
+      final accounts = (backup['accounts'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      final username = backup['accountUsername']?.toString().trim().toLowerCase() ?? '';
+      final managerIndex = accounts.indexWhere((a) => a['role']?.toString() == 'manager' && a['username']?.toString().trim().toLowerCase() == username);
+      if (username.isEmpty || managerIndex < 0) { setState(() => _error = 'لم يُعثر على حساب المدير داخل النسخة.'); return; }
+      final manager = accounts[managerIndex], workspace = manager['workspaceId']?.toString().trim() ?? '';
+      if (workspace.isEmpty) { setState(() => _error = 'معرّف مساحة العمل في النسخة غير صالح.'); return; }
+      final code = TextEditingController(), pass = TextEditingController(), confirm = TextEditingController();
+      final entered = await showDialog<List<String>>(context: context, barrierDismissible: false, builder: (ctx) => AlertDialog(
+        title: const Text('استعادة الحساب على هذا الهاتف'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('الحساب: $username', textDirection: TextDirection.ltr),
+          TextField(controller: code, decoration: const InputDecoration(labelText: 'رمز استرداد الحساب'), textDirection: TextDirection.ltr),
+          TextField(controller: pass, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة مرور جديدة')),
+          TextField(controller: confirm, obscureText: true, decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور')),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, [code.text, pass.text, confirm.text]), child: const Text('استعادة'))],
+      ));
+      if (entered == null) { code.dispose(); pass.dispose(); confirm.dispose(); return; }
+      final rs = manager['recoveryCodeSalt']?.toString() ?? '', rh = manager['recoveryCodeHash']?.toString() ?? '';
+      final normalized = entered[0].replaceAll(RegExp(r'[\\s-]'), '');
+      if (rs.isEmpty || rh.isEmpty || _passwordDigest(normalized, rs) != rh) { setState(() => _error = 'رمز الاسترداد غير صحيح.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
+      if (entered[1].length < 6 || entered[1] != entered[2]) { setState(() => _error = 'كلمة المرور الجديدة غير صالحة أو غير متطابقة.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
+      final records = Map<String, dynamic>.from(backup['data'] as Map);
+      for (final entry in records.entries) { if (entry.value is! List || !(entry.value as List).every((row) => row is Map)) { setState(() => _error = 'قسم بيانات غير صالح في النسخة: ${entry.key}'); code.dispose(); pass.dispose(); confirm.dispose(); return; } }
+      final salt = _newPasswordSalt(); manager['passwordSalt'] = salt; manager['passwordHash'] = _passwordDigest(entered[1], salt);
+      final imported = accounts.where((a) => (a['role']?.toString() == 'manager' && a['username']?.toString().trim().toLowerCase() == username) || (a['role']?.toString() == 'employee' && a['managerUsername']?.toString().trim().toLowerCase() == username && a['workspaceId']?.toString().trim() == workspace)).toList();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_accountsStorageKey, imported.map(jsonEncode).toList());
+      final prefix = 'account_${Uri.encodeComponent(username)}_';
+      for (final entry in records.entries) { await prefs.setString('$prefix${entry.key}', jsonEncode(entry.value)); }
+      await prefs.setString('${prefix}app_settings', jsonEncode(Map<String, dynamic>.from(backup['settings'] as Map)));
+      await prefs.setString(_savedLoginUsernameKey, username); await prefs.setBool(_rememberLoginKey, false); await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+      if (mounted) setState(() { _user.text = username; _pass.clear(); _rememberLogin = false; _error = 'تمت استعادة الحساب والبيانات. أدخل كلمة المرور الجديدة لتسجيل الدخول.'; });
+      code.dispose(); pass.dispose(); confirm.dispose();
+    } catch (e) { if (mounted) setState(() => _error = 'تعذرت استعادة النسخة الاحتياطية: $e'); }
   }
 
   void _autoLockSettingChanged() {
@@ -973,6 +1056,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                           ),
                         ),
                         const SizedBox(height: 8),
+                        TextButton(onPressed: _recoverLocalManagerPassword, child: const Text('نسيت كلمة المرور؟ استرداد الحساب')),
+                        TextButton(onPressed: _restoreAccountBackupBeforeLogin, child: const Text('استعادة حساب من نسخة احتياطية')),
                         TextButton(
                           onPressed: _openCreateAccountFlow,
                           style: TextButton.styleFrom(
@@ -9359,12 +9444,20 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     try {
-      // النسخة الاحتياطية تخص الحساب الحالي فقط ولا تتضمن حسابات الدخول الأخرى.
-      // لا تُصدّر رخصة الجهاز أو تاريخ التجربة لأنهما مرتبطان بالجهاز.
+      // تشمل النسخة المدير والموظفين المرتبطين بمساحة عمله فقط.
+      final currentAccount = await _currentLoginAccount();
+      final managerUsername = authenticatedUsername.value.trim().toLowerCase();
+      final workspaceId = currentAccount['workspaceId']?.toString().trim() ?? '';
+      if (workspaceId.isEmpty) { msg('تعذر تحديد مساحة عمل المدير لإنشاء النسخة.'); return; }
+      final prefs = await SharedPreferences.getInstance();
+      final allAccounts = (prefs.getStringList(_accountsStorageKey) ?? <String>[]).map((raw) { try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); } catch (_) { return <String, dynamic>{}; } }).where((a) => a.isNotEmpty).toList();
+      final backupAccounts = allAccounts.where((a) => (a['role']?.toString() == 'manager' && a['username']?.toString().trim().toLowerCase() == managerUsername) || (a['role']?.toString() == 'employee' && a['managerUsername']?.toString().trim().toLowerCase() == managerUsername && a['workspaceId']?.toString().trim() == workspaceId)).toList();
+      if (!backupAccounts.any((a) => a['role']?.toString() == 'manager' && a['username']?.toString().trim().toLowerCase() == managerUsername && (a['recoveryCodeHash']?.toString().isNotEmpty ?? false))) { msg('أنشئ رمز استرداد الحساب أولاً من الزر المخصص في هذه الصفحة.'); return; }
       final payload = <String, dynamic>{
         'app': 'business_accounting_system',
-        'formatVersion': 7,
+        'formatVersion': 8,
         'accountUsername': authenticatedUsername.value,
+        'accounts': backupAccounts,
         'createdAt': DateTime.now().toUtc().toIso8601String(),
         'data': {
           for (final key in data.keys)
@@ -16521,10 +16614,25 @@ class _HomePageState extends State<HomePage> {
 
   // ---------------- النسخ الاحتياطي ----------------
 
+  Future<void> _createAccountRecoveryCode() async {
+    if (authenticatedRole.value != 'manager') { msg('إعداد رمز الاسترداد متاح للمدير فقط.'); return; }
+    final account = await _currentLoginAccount(), username = authenticatedUsername.value.trim().toLowerCase();
+    if (account.isEmpty || account['role']?.toString() != 'manager') { msg('تعذر تحديد حساب المدير الحالي.'); return; }
+    final code = _newAccountRecoveryCode(), salt = _newPasswordSalt(); account['recoveryCodeSalt'] = salt; account['recoveryCodeHash'] = _passwordDigest(code, salt);
+    final prefs = await SharedPreferences.getInstance();
+    final rows = (prefs.getStringList(_accountsStorageKey) ?? <String>[]).map((raw) { try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); } catch (_) { return <String, dynamic>{}; } }).where((a) => a.isNotEmpty).toList();
+    final index = rows.indexWhere((a) => a['role']?.toString() == 'manager' && a['username']?.toString().trim().toLowerCase() == username);
+    if (index < 0) { msg('لم يتم العثور على حساب المدير.'); return; }
+    rows[index] = account; await prefs.setStringList(_accountsStorageKey, rows.map(jsonEncode).toList());
+    if (!mounted) return;
+    await showDialog<void>(context: context, barrierDismissible: false, builder: (ctx) => AlertDialog(title: const Text('رمز استرداد الحساب'), content: Column(mainAxisSize: MainAxisSize.min, children: [const Text('هذا رمز جديد وسيُبطل الرمز السابق. احتفظ به خارج الهاتف؛ لن نتمكن من عرضه مرة أخرى.'), SelectableText(code, textDirection: TextDirection.ltr, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)), OutlinedButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: code)), icon: const Icon(Icons.copy), label: const Text('نسخ الرمز'))]), actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('احتفظت بالرمز'))]));
+  }
+
   Widget backupPage() {
     return ListView(
       children: [
         heading('النسخ الاحتياطي', 'حفظ بيانات التطبيق واستعادتها'),
+        Card(child: ListTile(leading: const Icon(Icons.key), title: const Text('إنشاء / تجديد رمز استرداد الحساب'), subtitle: const Text('رمز مستقل لاستعادة كلمة المرور أو الحساب على هاتف جديد'), onTap: _createAccountRecoveryCode)),
         Card(
           child: ListTile(
             leading: const Icon(Icons.file_upload_outlined),
