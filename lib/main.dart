@@ -17930,7 +17930,7 @@ class _HomePageState extends State<HomePage> {
             subtitle: 'حماية عمليات الصندوق والبيانات',
             children: [
               navigationTile(
-                title: (settings['cashPassword']?.toString().isNotEmpty ?? false)
+                title: _cashPasswordIsConfigured()
                     ? 'تغيير كلمة سر الصندوق'
                     : 'تعيين كلمة سر الصندوق',
                 icon: Icons.chevron_left,
