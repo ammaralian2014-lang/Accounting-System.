@@ -2524,7 +2524,7 @@ class _HomePageState extends State<HomePage> {
           'workspaceId': workspace,
           'managerUsername': authenticatedUsername.value,
           'accountId': existing['accountId']?.toString(),
-          'businessSettings': settings,
+          'businessSettings': _businessSettingsForSync(),
           'permissions': existing['permissions'] is List
               ? existing['permissions']
               : [..._defaultEmployeePages],
@@ -3205,6 +3205,34 @@ class _HomePageState extends State<HomePage> {
           );
         }
       }
+      return;
+    }
+    if (type == 'businessSettingsUpdate' &&
+        authenticatedRole.value == 'employee' &&
+        _authorizedSyncConnections[connectionId] == 'manager') {
+      final account = await _currentLoginAccount();
+      final expectedWorkspace = account['workspaceId']?.toString().trim() ?? '';
+      final suppliedWorkspace = message['workspaceId']?.toString().trim() ?? '';
+      if (expectedWorkspace.isEmpty ||
+          suppliedWorkspace != expectedWorkspace ||
+          message['businessSettings'] is! Map) {
+        return;
+      }
+      final incoming = Map<String, dynamic>.from(
+        message['businessSettings'] as Map,
+      );
+      // Reject any legacy plaintext password field even if an older manager
+      // client accidentally includes it in a settings update.
+      incoming.remove('cashPassword');
+      setState(() {
+        settings = {...settings, ...incoming};
+      });
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _accountScopedStorageKey('app_settings'),
+        jsonEncode(settings),
+      );
+      msg('تم تحديث إعدادات الصندوق من جهاز المدير');
       return;
     }
     if (type == 'authorizationAck' && authenticatedRole.value == 'manager') {
@@ -8811,15 +8839,54 @@ class _HomePageState extends State<HomePage> {
     return result;
   }
 
+  bool _cashPasswordIsConfigured() =>
+      (settings['cashPasswordHash']?.toString().isNotEmpty ?? false) ||
+      (settings['cashPassword']?.toString().isNotEmpty ?? false);
+
+  bool _cashPasswordMatches(String entered) {
+    final hash = settings['cashPasswordHash']?.toString() ?? '';
+    final salt = settings['cashPasswordSalt']?.toString() ?? '';
+    if (hash.isNotEmpty && salt.isNotEmpty) {
+      return sha256.convert(utf8.encode('$salt:$entered')).toString() == hash;
+    }
+    // Backward compatibility for installations that still have a legacy password.
+    return entered == (settings['cashPassword']?.toString() ?? '');
+  }
+
+  Map<String, dynamic> _businessSettingsForSync() {
+    final shared = Map<String, dynamic>.from(settings);
+    // Never transmit the legacy plaintext field. New installations sync only
+    // a salted one-way verifier so the employee can validate locally.
+    shared.remove('cashPassword');
+    shared.remove('cashPasswordLegacy');
+    return shared;
+  }
+
+  Future<void> _broadcastBusinessSettings() async {
+    if (authenticatedRole.value != 'manager') return;
+    final payload = _businessSettingsForSync();
+    for (final entry in _authorizedSyncConnections.entries.toList()) {
+      try {
+        await _bluetoothSync.send(entry.key, {
+          'type': 'businessSettingsUpdate',
+          'protocol': 1,
+          'workspaceId': (await _currentLoginAccount())['workspaceId']?.toString(),
+          'businessSettings': payload,
+        });
+      } catch (_) {
+        // The normal sync retry/reconnect path will deliver settings on reconnect.
+      }
+    }
+  }
+
   Future<bool> _authorizeCashAction() async {
-    final saved = settings['cashPassword']?.toString() ?? '';
-    if (saved.isEmpty) {
+    if (!_cashPasswordIsConfigured()) {
       msg('يجب تعيين كلمة مرور الصندوق من الإعدادات أولاً');
       return false;
     }
     final entered = await _promptCashPassword('تأكيد صلاحية عملية الصندوق');
     if (entered == null) return false;
-    if (entered != saved) {
+    if (!_cashPasswordMatches(entered)) {
       msg('كلمة المرور غير صحيحة، لم يتم تنفيذ العملية');
       return false;
     }
@@ -8835,11 +8902,11 @@ class _HomePageState extends State<HomePage> {
       msg('تغيير كلمة مرور الصندوق متاح للمدير فقط');
       return;
     }
-    final oldPassword = settings['cashPassword']?.toString() ?? '';
-    if (oldPassword.isNotEmpty) {
+    final hasOldPassword = _cashPasswordIsConfigured();
+    if (hasOldPassword) {
       final current = await _promptCashPassword('أدخل كلمة المرور الحالية');
       if (current == null) return;
-      if (current != oldPassword) {
+      if (!_cashPasswordMatches(current)) {
         msg('كلمة المرور الحالية غير صحيحة');
         return;
       }
@@ -8902,9 +8969,19 @@ class _HomePageState extends State<HomePage> {
       msg('كلمتا المرور غير متطابقتين أو كلمة المرور فارغة');
       return;
     }
-    setState(() => settings['cashPassword'] = value);
+    final random = math.Random.secure();
+    final salt = base64Url
+        .encode(List<int>.generate(24, (_) => random.nextInt(256)))
+        .replaceAll('=', '');
+    final hash = sha256.convert(utf8.encode('$salt:$value')).toString();
+    setState(() {
+      settings.remove('cashPassword');
+      settings['cashPasswordSalt'] = salt;
+      settings['cashPasswordHash'] = hash;
+    });
     await saveData();
-    msg('تم حفظ كلمة مرور الصندوق');
+    await _broadcastBusinessSettings();
+    msg('تم حفظ كلمة مرور الصندوق ومزامنتها مع أجهزة الموظفين');
   }
 
   Future<void> addCashMovement() async {
@@ -17161,8 +17238,7 @@ class _HomePageState extends State<HomePage> {
       msg('تصفير البيانات متاح للمدير فقط');
       return;
     }
-    final savedPassword = settings['cashPassword']?.toString() ?? '';
-    if (savedPassword.isEmpty) {
+    if (!_cashPasswordIsConfigured()) {
       msg('يجب تعيين كلمة مرور الصندوق من الإعدادات أولاً قبل تصفير البيانات');
       return;
     }
@@ -17170,7 +17246,7 @@ class _HomePageState extends State<HomePage> {
       'أدخل كلمة المرور لتصفير كافة البيانات',
     );
     if (entered == null) return;
-    if (entered != savedPassword) {
+    if (!_cashPasswordMatches(entered)) {
       msg('كلمة المرور غير صحيحة، لم يتم حذف أي بيانات');
       return;
     }
