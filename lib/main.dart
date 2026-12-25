@@ -17954,6 +17954,7 @@ class _HomePageState extends State<HomePage> {
         .toList();
     if (!mounted) return;
     bool backupConfirmed = false;
+    final keepIndexByName = <String, int>{};
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -17965,6 +17966,14 @@ class _HomePageState extends State<HomePage> {
             if (name.isNotEmpty) counts[name] = (counts[name] ?? 0) + 1;
           }
           final duplicateCount = counts.values.where((count) => count > 1).length;
+          final firstIndexByName = <String, int>{};
+          for (var i = 0; i < accounts.length; i++) {
+            final name = _normalizeLocalAccountUsername(accounts[i]['username']);
+            if (name.isNotEmpty) firstIndexByName.putIfAbsent(name, () => i);
+          }
+          for (final entry in firstIndexByName.entries) {
+            keepIndexByName.putIfAbsent(entry.key, () => entry.value);
+          }
           return AlertDialog(
             title: const Text('إدارة الحسابات المحلية'),
             content: SizedBox(
@@ -17973,7 +17982,7 @@ class _HomePageState extends State<HomePage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text(
-                    'تعرض هذه الصفحة حسابات الدخول المحفوظة على هذا الهاتف فقط. حذف سجل الحساب لا يحذف بيانات النشاط أو الفواتير أو الحركات المرتبطة به.',
+                    'تعرض هذه الصفحة حسابات الدخول المحفوظة على هذا الهاتف فقط. حذف سجل الحساب لا يحذف بيانات النشاط أو الفواتير أو الحركات المرتبطة به. عند تكرار الاسم اختر السجل الذي تريد الاحتفاظ به أولاً.',
                   ),
                   const SizedBox(height: 8),
                   Align(
@@ -18000,6 +18009,10 @@ class _HomePageState extends State<HomePage> {
                               final role = account['role']?.toString() == 'manager' ? 'مدير' : 'موظف';
                               final isDuplicate = username.isNotEmpty && (counts[username] ?? 0) > 1;
                               final isCurrent = username == currentUsername;
+                              final keepIndex = keepIndexByName[username] ?? index;
+                              final isKeepRecord = isDuplicate && index == keepIndex;
+                              final canDelete = backupConfirmed &&
+                                  (isDuplicate ? !isKeepRecord : !isCurrent);
                               final employeeCount = accounts.where((candidate) =>
                                 candidate['role']?.toString() == 'employee' &&
                                 _normalizeLocalAccountUsername(candidate['managerUsername']) == username
@@ -18022,12 +18035,23 @@ class _HomePageState extends State<HomePage> {
                                     '${role == 'مدير' ? ' • الموظفون المرتبطون: $employeeCount' : ''}'
                                     '${isCurrent ? ' • الحساب الحالي' : ''}',
                                   ),
-                                  trailing: IconButton(
-                                    tooltip: isCurrent ? 'لا يمكن حذف الحساب المستخدم حالياً' : 'حذف سجل الحساب',
-                                    icon: const Icon(Icons.delete_outline, color: Colors.red),
-                                    onPressed: !backupConfirmed || isCurrent
-                                        ? null
-                                        : () async {
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (isDuplicate)
+                                        Radio<int>(
+                                          value: index,
+                                          groupValue: keepIndex,
+                                          onChanged: (value) {
+                                            if (value != null) refreshDialog(() => keepIndexByName[username] = value);
+                                          },
+                                        ),
+                                      IconButton(
+                                        tooltip: isDuplicate
+                                            ? (isKeepRecord ? 'هذا السجل المحدد للاحتفاظ به' : 'حذف السجل المكرر')
+                                            : (isCurrent ? 'لا يمكن حذف الحساب المستخدم حالياً' : 'حذف سجل الحساب'),
+                                        icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                        onPressed: !canDelete ? null : () async {
                                             final confirmed = await showDialog<bool>(
                                               context: dialogContext,
                                               builder: (confirmContext) => AlertDialog(
@@ -18085,6 +18109,7 @@ class _HomePageState extends State<HomePage> {
                                             refreshDialog(() {
                                               accounts = latest;
                                               backupConfirmed = false;
+                                              keepIndexByName.clear();
                                             });
                                             if (dialogContext.mounted) {
                                               ScaffoldMessenger.of(context).showSnackBar(
@@ -18092,6 +18117,8 @@ class _HomePageState extends State<HomePage> {
                                               );
                                             }
                                           },
+                                      ),
+                                    ],
                                   ),
                                 ),
                               );
