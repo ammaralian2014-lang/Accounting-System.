@@ -3208,6 +3208,40 @@ class _HomePageState extends State<HomePage> {
     if (mounted) setState(() {});
   }
 
+  Future<String> _manualSyncNow() async {
+    final connections = _authorizedSyncConnections.keys.toList();
+    if (connections.isEmpty) {
+      return 'لا يوجد جهاز متصل ومعتمد. تحقق من اتصال البلوتوث أولاً.';
+    }
+    var requested = 0;
+    final prefs = await SharedPreferences.getInstance();
+    final snapshotComplete =
+        prefs.getBool(_syncPreferenceKey('initial_snapshot_complete')) == true;
+    for (final connectionId in connections) {
+      try {
+        await _bluetoothSync.send(connectionId, {
+          'type': 'syncNow',
+          'protocol': 1,
+        });
+        if (authenticatedRole.value == 'employee' && !snapshotComplete) {
+          await _bluetoothSync.send(connectionId, {
+            'type': 'requestSnapshot',
+            'protocol': 1,
+          });
+        } else {
+          await _sendPendingSyncOperations(connectionId);
+        }
+        requested++;
+      } catch (error) {
+        debugPrint('Manual sync request failed for $connectionId: $error');
+      }
+    }
+    if (requested == 0) {
+      return 'تعذر إرسال طلب المزامنة. تحقق من اتصال البلوتوث وحاول مجدداً.';
+    }
+    return 'تم إرسال طلب المزامنة إلى $requested جهاز متصل. انتظر تأكيد الاستلام.';
+  }
+
   Future<void> _sendPendingSyncOperations(String connectionId) async {
     if (_syncSendInProgress.contains(connectionId)) return;
     final peerId = _authorizedSyncConnections[connectionId];
@@ -3274,6 +3308,21 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final type = message['type']?.toString();
+    if (type == 'syncNow') {
+      if (!_authorizedSyncConnections.containsKey(connectionId)) return;
+      final prefs = await SharedPreferences.getInstance();
+      final snapshotComplete =
+          prefs.getBool(_syncPreferenceKey('initial_snapshot_complete')) == true;
+      if (authenticatedRole.value == 'employee' && !snapshotComplete) {
+        await _bluetoothSync.send(connectionId, {
+          'type': 'requestSnapshot',
+          'protocol': 1,
+        });
+      } else {
+        await _sendPendingSyncOperations(connectionId);
+      }
+      return;
+    }
     if (type == 'verificationResponse' &&
         authenticatedRole.value == 'manager') {
       final supplied = message['code']?.toString().trim() ?? '';
@@ -18191,6 +18240,7 @@ class _HomePageState extends State<HomePage> {
             isManager: isManager,
             peerAddressKey: _syncPreferenceKey('manager_address'),
             managerServerEnabledKey: _syncPreferenceKey('manager_server_enabled'),
+            onSyncNow: _manualSyncNow,
           ),
         ),
       );
