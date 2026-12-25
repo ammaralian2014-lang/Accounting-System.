@@ -12,11 +12,13 @@ class BluetoothSyncPage extends StatefulWidget {
     required this.isManager,
     required this.peerAddressKey,
     required this.managerServerEnabledKey,
+    required this.onSyncNow,
   });
   final BluetoothSyncService service;
   final bool isManager;
   final String peerAddressKey;
   final String managerServerEnabledKey;
+  final Future<String> Function() onSyncNow;
 
   @override
   State<BluetoothSyncPage> createState() => _BluetoothSyncPageState();
@@ -29,6 +31,7 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
   bool _scanning = false;
   bool _busy = false;
   bool _listening = false;
+  bool _syncingNow = false;
   int _connections = 0;
 
   @override
@@ -118,6 +121,19 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
     }
   }
 
+  Future<void> _syncNow() async {
+    if (_syncingNow) return;
+    setState(() => _syncingNow = true);
+    try {
+      final message = await widget.onSyncNow();
+      _show(message);
+    } catch (error) {
+      _show('تعذر بدء المزامنة: $error');
+    } finally {
+      if (mounted) setState(() => _syncingNow = false);
+    }
+  }
+
   void _show(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -167,6 +183,21 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
                         _scanning ? 'جارٍ البحث...' : 'البحث عن جهاز المدير',
                       ),
                     ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _syncingNow ? null : _syncNow,
+                      icon: _syncingNow
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.sync),
+                      label: Text(_syncingNow ? 'جارٍ طلب المزامنة...' : 'مزامنة الآن'),
+                    ),
+                  ),
                   const SizedBox(height: 8),
                   Text('الأجهزة المتصلة حالياً: $_connections'),
                 ],
