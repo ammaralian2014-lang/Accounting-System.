@@ -104,6 +104,9 @@ const Duration _sessionIdleLimit = Duration(minutes: 5);
 const String _autoLockEnabledKey = 'business_account_auto_lock_enabled_v1';
 final ValueNotifier<bool> autoLockEnabled = ValueNotifier<bool>(true);
 const String _accountsStorageKey = 'business_account_users_v1';
+
+String _normalizeLocalAccountUsername(dynamic value) =>
+    value?.toString().trim().toLowerCase() ?? '';
 const String _legacyAccountDataMigratedKey =
     'business_account_legacy_data_migrated_v1';
 
@@ -333,12 +336,18 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         .toList();
   }
 
-  Future<void> _saveAccounts(List<Map<String, dynamic>> accounts) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(
-      _accountsStorageKey,
-      accounts.map(jsonEncode).toList(),
-    );
+  Future<bool> _saveAccounts(List<Map<String, dynamic>> accounts) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return await prefs.setStringList(
+        _accountsStorageKey,
+        accounts.map(jsonEncode).toList(),
+      );
+    } catch (error, stackTrace) {
+      debugPrint('Saving local accounts failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      return false;
+    }
   }
 
   Future<void> _activateLicense() async {
@@ -505,16 +514,16 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     if (created != null) {
       final username = created['u']!, accounts = await _accounts();
       if (accounts.any(
-        (a) => a['username']?.toString().toLowerCase() == username,
+        (a) => _normalizeLocalAccountUsername(a['username']) == username,
       )) {
         if (mounted)
-          setState(() => _error = 'اسم المستخدم مستخدم على هذا الجهاز.');
+          setState(() => _error = 'هذا الاسم مستخدم من قبل، اختر اسماً آخر.');
       } else {
         final salt = _newPasswordSalt(), random = math.Random.secure();
         final accountId = base64Url
             .encode(List<int>.generate(24, (_) => random.nextInt(256)))
             .replaceAll('=', '');
-        await _saveAccounts([
+        final saved = await _saveAccounts([
           ...accounts,
           {
             'username': username,
@@ -527,6 +536,13 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
             'enrollmentPending': true,
           },
         ]);
+        if (!saved) {
+          if (mounted) setState(() => _error = 'فشل إنشاء الحساب، يرجى المحاولة مرة أخرى.');
+          u.dispose();
+          p.dispose();
+          c.dispose();
+          return;
+        }
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(_savedLoginUsernameKey, username);
         await prefs.setBool(_rememberLoginKey, false);
@@ -540,7 +556,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
-                'تم إنشاء الحساب. اتصل بجهاز المدير ليعتمد انضمامك إلى الشركة.',
+                'تم إنشاء الحساب بنجاح. اتصل بجهاز المدير ليعتمد انضمامك إلى الشركة.',
               ),
             ),
           );
@@ -630,10 +646,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     final accounts = await _accounts();
     final username = created['username']!;
     if (accounts.any(
-      (account) => account['username']?.toString() == username,
+      (account) => _normalizeLocalAccountUsername(account['username']) == username,
     )) {
       if (mounted)
-        setState(() => _error = 'اسم المستخدم مستخدم مسبقاً. اختر اسماً آخر.');
+        setState(() => _error = 'هذا الاسم مستخدم من قبل، اختر اسماً آخر.');
     } else {
       final salt = _newPasswordSalt();
       final recoveryCode = _newAccountRecoveryCode();
@@ -645,8 +661,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         'recoveryCodeHash': _passwordDigest(recoveryCode, recoverySalt),
         'role': 'manager', 'active': true, 'workspaceId': 'workspace_$username',
       };
-      await _saveAccounts([...accounts, account]);
-      if (mounted) await showDialog<void>(context: context, barrierDismissible: false, builder: (ctx) => AlertDialog(
+      final saved = await _saveAccounts([...accounts, account]);
+      if (!saved) {
+        if (mounted) setState(() => _error = 'فشل إنشاء الحساب، يرجى المحاولة مرة أخرى.');
+      } else if (mounted) await showDialog<void>(context: context, barrierDismissible: false, builder: (ctx) => AlertDialog(
         title: const Text('رمز استرداد الحساب'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           const Text('احتفظ بهذا الرمز خارج الهاتف. ستحتاجه عند نسيان كلمة المرور أو استعادة الحساب على هاتف جديد. لن نتمكن من عرضه مرة أخرى.'),
@@ -654,11 +672,11 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           OutlinedButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: recoveryCode)), icon: const Icon(Icons.copy), label: const Text('نسخ الرمز')),
         ]), actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('احتفظت بالرمز'))],
       ));
-      if (mounted) {
+      if (saved && mounted) {
         setState(() {
           _user.text = username;
           _pass.clear();
-          _error = 'تم إنشاء حساب المدير. أدخل كلمة المرور لتسجيل الدخول.';
+          _error = 'تم إنشاء الحساب بنجاح. أدخل كلمة المرور لتسجيل الدخول.';
         });
       }
     }
@@ -676,13 +694,21 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     }
     final accounts = await _accounts();
     final username = _user.text.trim().toLowerCase();
-    Map<String, dynamic>? account;
-    for (final candidate in accounts) {
-      if (candidate['username'] == username && candidate['active'] != false) {
-        account = candidate;
-        break;
+    final matchingAccounts = accounts
+        .where((candidate) =>
+            _normalizeLocalAccountUsername(candidate['username']) == username)
+        .toList();
+    if (matchingAccounts.length > 1) {
+      if (mounted) {
+        setState(() => _error =
+            'يوجد أكثر من حساب محلي بالاسم نفسه. افتح إدارة الحسابات المحلية لحل التعارض قبل تسجيل الدخول.');
       }
+      return;
     }
+    Map<String, dynamic>? account = matchingAccounts.isEmpty
+        ? null
+        : matchingAccounts.single;
+    if (account?['active'] == false) account = null;
     final salt = account?['passwordSalt']?.toString() ?? '';
     if (account == null ||
         salt.isEmpty ||
@@ -17914,6 +17940,176 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Future<void> _openLocalAccountsManagement() async {
+    final prefs = await SharedPreferences.getInstance();
+    List<Map<String, dynamic>> accounts = (prefs.getStringList(_accountsStorageKey) ?? <String>[])
+        .map((raw) {
+          try {
+            return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+          } catch (_) {
+            return <String, dynamic>{};
+          }
+        })
+        .where((account) => account.isNotEmpty)
+        .toList();
+    if (!mounted) return;
+    bool backupConfirmed = false;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, refreshDialog) {
+          final currentUsername = _normalizeLocalAccountUsername(authenticatedUsername.value);
+          final counts = <String, int>{};
+          for (final account in accounts) {
+            final name = _normalizeLocalAccountUsername(account['username']);
+            if (name.isNotEmpty) counts[name] = (counts[name] ?? 0) + 1;
+          }
+          final duplicateCount = counts.values.where((count) => count > 1).length;
+          return AlertDialog(
+            title: const Text('إدارة الحسابات المحلية'),
+            content: SizedBox(
+              width: 520,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'تعرض هذه الصفحة حسابات الدخول المحفوظة على هذا الهاتف فقط. حذف سجل الحساب لا يحذف بيانات النشاط أو الفواتير أو الحركات المرتبطة به.',
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Text('عدد الحسابات: ${accounts.length} • أسماء مكررة: $duplicateCount'),
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: backupConfirmed,
+                    onChanged: (value) => refreshDialog(() => backupConfirmed = value == true),
+                    title: const Text('أنشأت نسخة احتياطية قبل حذف أي حساب'),
+                    controlAffinity: ListTileControlAffinity.leading,
+                  ),
+                  const Divider(),
+                  Flexible(
+                    child: accounts.isEmpty
+                        ? const Center(child: Text('لا توجد حسابات محلية محفوظة.'))
+                        : ListView.builder(
+                            shrinkWrap: true,
+                            itemCount: accounts.length,
+                            itemBuilder: (context, index) {
+                              final account = accounts[index];
+                              final username = _normalizeLocalAccountUsername(account['username']);
+                              final role = account['role']?.toString() == 'manager' ? 'مدير' : 'موظف';
+                              final isDuplicate = username.isNotEmpty && (counts[username] ?? 0) > 1;
+                              final isCurrent = username == currentUsername;
+                              final employeeCount = accounts.where((candidate) =>
+                                candidate['role']?.toString() == 'employee' &&
+                                _normalizeLocalAccountUsername(candidate['managerUsername']) == username
+                              ).length;
+                              return Card(
+                                margin: const EdgeInsets.symmetric(vertical: 3),
+                                child: ListTile(
+                                  leading: Icon(
+                                    isDuplicate ? Icons.warning_amber_rounded :
+                                      (role == 'مدير' ? Icons.admin_panel_settings : Icons.person_outline),
+                                    color: isDuplicate ? Colors.orange : null,
+                                  ),
+                                  title: Text(username.isEmpty ? 'اسم مستخدم غير صالح' : username,
+                                    textDirection: TextDirection.ltr,
+                                    textAlign: TextAlign.right,
+                                  ),
+                                  subtitle: Text(
+                                    '$role • ${account['active'] == false ? 'معطّل' : 'نشط'}'
+                                    '${isDuplicate ? ' • اسم مكرر' : ''}'
+                                    '${role == 'مدير' ? ' • الموظفون المرتبطون: $employeeCount' : ''}'
+                                    '${isCurrent ? ' • الحساب الحالي' : ''}',
+                                  ),
+                                  trailing: IconButton(
+                                    tooltip: isCurrent ? 'لا يمكن حذف الحساب المستخدم حالياً' : 'حذف سجل الحساب',
+                                    icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                    onPressed: !backupConfirmed || isCurrent
+                                        ? null
+                                        : () async {
+                                            final confirmed = await showDialog<bool>(
+                                              context: dialogContext,
+                                              builder: (confirmContext) => AlertDialog(
+                                                title: const Text('تأكيد حذف الحساب'),
+                                                content: Text(
+                                                  'هل تريد حذف سجل الدخول للحساب "$username"؟ لن تُحذف بيانات النشاط أو الفواتير أو الحركات. إذا كان الحساب مديراً، ستبقى مساحة عمله وبياناتها محفوظة وقد لا يمكن الوصول إليها دون حساب بديل.',
+                                                ),
+                                                actions: [
+                                                  TextButton(onPressed: () => Navigator.pop(confirmContext, false), child: const Text('إلغاء')),
+                                                  FilledButton(
+                                                    style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                                                    onPressed: () => Navigator.pop(confirmContext, true),
+                                                    child: const Text('حذف الحساب'),
+                                                  ),
+                                                ],
+                                              ),
+                                            );
+                                            if (confirmed != true) return;
+                                            final latest = (prefs.getStringList(_accountsStorageKey) ?? <String>[])
+                                                .map((raw) {
+                                                  try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); }
+                                                  catch (_) { return <String, dynamic>{}; }
+                                                })
+                                                .where((entry) => entry.isNotEmpty)
+                                                .toList();
+                                            final targetName = _normalizeLocalAccountUsername(account['username']);
+                                            final targetId = account['accountId']?.toString() ?? '';
+                                            final targetIndex = latest.indexWhere((entry) =>
+                                              targetId.isNotEmpty
+                                                ? entry['accountId']?.toString() == targetId
+                                                : _normalizeLocalAccountUsername(entry['username']) == targetName &&
+                                                  entry['role']?.toString() == account['role']?.toString()
+                                            );
+                                            if (targetIndex < 0) {
+                                              if (dialogContext.mounted) {
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  const SnackBar(content: Text('تغيرت قائمة الحسابات. حدّث الصفحة وحاول مجدداً.')),
+                                                );
+                                              }
+                                              return;
+                                            }
+                                            latest.removeAt(targetIndex);
+                                            final saved = await prefs.setStringList(
+                                              _accountsStorageKey,
+                                              latest.map(jsonEncode).toList(),
+                                            );
+                                            if (!saved) {
+                                              if (dialogContext.mounted) {
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  const SnackBar(content: Text('فشل حذف الحساب، لم يتم حفظ التغيير.')),
+                                                );
+                                              }
+                                              return;
+                                            }
+                                            refreshDialog(() {
+                                              accounts = latest;
+                                              backupConfirmed = false;
+                                            });
+                                            if (dialogContext.mounted) {
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                const SnackBar(content: Text('تم حذف سجل الحساب المحلي. بقيت بيانات النشاط محفوظة.')),
+                                              );
+                                            }
+                                          },
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إغلاق')),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget settingsPage() {
     final isManager = authenticatedRole.value == 'manager';
 
@@ -18240,6 +18436,12 @@ class _HomePageState extends State<HomePage> {
             title: 'إعدادات الحسابات',
             subtitle: 'إعدادات الحسابات والنسخ الاحتياطي والاستعادة',
             children: [
+              navigationTile(
+                title: 'إدارة الحسابات المحلية',
+                subtitle: 'عرض الحسابات القديمة والمكررة وحذف سجل الحساب يدوياً',
+                icon: Icons.chevron_left,
+                onTap: _openLocalAccountsManagement,
+              ),
               navigationTile(
                 title: 'النسخ الاحتياطي والاستعادة',
                 subtitle: 'النسخ الجديدة تشمل الإعدادات، والنسخ القديمة تبقى قابلة للاستعادة',
