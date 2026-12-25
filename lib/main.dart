@@ -2706,7 +2706,7 @@ class _HomePageState extends State<HomePage> {
       'workspaceId': workspace,
       'managerUsername': authenticatedUsername.value,
       'accountId': existing['accountId']?.toString(),
-      'businessSettings': settings,
+      'businessSettings': _businessSettingsForSync(),
       'permissions': existing['permissions'] is List
           ? existing['permissions']
           : [..._defaultEmployeePages],
@@ -8842,7 +8842,7 @@ class _HomePageState extends State<HomePage> {
 
   bool _cashPasswordIsConfigured() =>
       (settings['cashPasswordHash']?.toString().isNotEmpty ?? false) ||
-      _cashPasswordIsConfigured();
+      (settings['cashPassword']?.toString().isNotEmpty ?? false);
 
   bool _cashPasswordMatches(String entered) {
     final hash = settings['cashPasswordHash']?.toString() ?? '';
