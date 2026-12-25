@@ -18309,6 +18309,7 @@ class _HomePageState extends State<HomePage> {
             peerAddressKey: _syncPreferenceKey('manager_address'),
             managerServerEnabledKey: _syncPreferenceKey('manager_server_enabled'),
             onSyncNow: _manualSyncNow,
+            lastSyncAtKey: _syncPreferenceKey('last_successful_sync_at'),
           ),
         ),
       );
