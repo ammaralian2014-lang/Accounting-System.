@@ -13,12 +13,14 @@ class BluetoothSyncPage extends StatefulWidget {
     required this.peerAddressKey,
     required this.managerServerEnabledKey,
     required this.onSyncNow,
+    required this.lastSyncAtKey,
   });
   final BluetoothSyncService service;
   final bool isManager;
   final String peerAddressKey;
   final String managerServerEnabledKey;
   final Future<String> Function() onSyncNow;
+  final String lastSyncAtKey;
 
   @override
   State<BluetoothSyncPage> createState() => _BluetoothSyncPageState();
@@ -32,6 +34,7 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
   bool _busy = false;
   bool _listening = false;
   bool _syncingNow = false;
+  String? _lastSuccessfulSync;
   int _connections = 0;
 
   @override
@@ -39,6 +42,7 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
     super.initState();
     _listening = widget.service.isServerRunning;
     _connections = widget.service.connectedPeers;
+    _loadLastSuccessfulSync();
     if (!widget.isManager)
       widget.service.resumeAutoReconnect(storageKey: widget.peerAddressKey);
     _events = widget.service.events.listen((event) {
@@ -121,11 +125,26 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
     }
   }
 
+  Future<void> _loadLastSuccessfulSync() async {
+    final prefs = await SharedPreferences.getInstance();
+    final value = prefs.getString(widget.lastSyncAtKey);
+    if (mounted) setState(() => _lastSuccessfulSync = value);
+  }
+
+  String _formatLastSync(String? value) {
+    if (value == null || value.isEmpty) return 'لم تتم مزامنة ناجحة بعد';
+    final date = DateTime.tryParse(value)?.toLocal();
+    if (date == null) return 'لم تتم مزامنة ناجحة بعد';
+    final two = (int n) => n.toString().padLeft(2, '0');
+    return 'آخر مزامنة ناجحة: ${date.year}-${two(date.month)}-${two(date.day)}  ${two(date.hour)}:${two(date.minute)}';
+  }
+
   Future<void> _syncNow() async {
     if (_syncingNow) return;
     setState(() => _syncingNow = true);
     try {
       final message = await widget.onSyncNow();
+      await _loadLastSuccessfulSync();
       _show(message);
     } catch (error) {
       _show('تعذر بدء المزامنة: $error');
@@ -200,6 +219,11 @@ class _BluetoothSyncPageState extends State<BluetoothSyncPage> {
                   ),
                   const SizedBox(height: 8),
                   Text('الأجهزة المتصلة حالياً: $_connections'),
+                  const SizedBox(height: 6),
+                  Text(
+                    _formatLastSync(_lastSuccessfulSync),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ],
               ),
             ),
