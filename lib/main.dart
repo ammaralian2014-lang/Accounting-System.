@@ -740,7 +740,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     ));
     if (values == null) { code.dispose(); first.dispose(); second.dispose(); return; }
     final account = accounts[index], rs = account['recoveryCodeSalt']?.toString() ?? '', rh = account['recoveryCodeHash']?.toString() ?? '';
-    final entered = values[0].replaceAll(RegExp(r'[\\s-]'), '');
+    final entered = values[0].replaceAll(RegExp(r'[\s-]'), '');
     if (rs.isEmpty || rh.isEmpty || _passwordDigest(entered, rs) != rh) { setState(() => _error = 'رمز الاسترداد غير صحيح أو غير مُعدّ لهذا الحساب.'); }
     else if (values[1].length < 6 || values[1] != values[2]) { setState(() => _error = 'كلمة المرور يجب أن تكون 6 أحرف على الأقل ومتطابقة.'); }
     else { final salt = _newPasswordSalt(); account['passwordSalt'] = salt; account['passwordHash'] = _passwordDigest(values[1], salt); await _saveAccounts(accounts); final prefs = await SharedPreferences.getInstance(); await prefs.setBool(_rememberLoginKey, false); await _licenseSecureStorage.delete(key: _savedLoginPasswordKey); if (mounted) setState(() { _pass.clear(); _rememberLogin = false; _error = 'تم تغيير كلمة المرور. سجّل الدخول بالكلمة الجديدة.'; }); }
@@ -776,7 +776,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       ));
       if (entered == null) { code.dispose(); pass.dispose(); confirm.dispose(); return; }
       final rs = manager['recoveryCodeSalt']?.toString() ?? '', rh = manager['recoveryCodeHash']?.toString() ?? '';
-      final normalized = entered[0].replaceAll(RegExp(r'[\\s-]'), '');
+      final normalized = entered[0].replaceAll(RegExp(r'[\s-]'), '');
       if (rs.isEmpty || rh.isEmpty || _passwordDigest(normalized, rs) != rh) { setState(() => _error = 'رمز الاسترداد غير صحيح.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
       if (entered[1].length < 6 || entered[1] != entered[2]) { setState(() => _error = 'كلمة المرور الجديدة غير صالحة أو غير متطابقة.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
       final records = Map<String, dynamic>.from(backup['data'] as Map);
@@ -784,7 +784,20 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       final salt = _newPasswordSalt(); manager['passwordSalt'] = salt; manager['passwordHash'] = _passwordDigest(entered[1], salt);
       final imported = accounts.where((a) => (a['role']?.toString() == 'manager' && a['username']?.toString().trim().toLowerCase() == username) || (a['role']?.toString() == 'employee' && a['managerUsername']?.toString().trim().toLowerCase() == username && a['workspaceId']?.toString().trim() == workspace)).toList();
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_accountsStorageKey, imported.map(jsonEncode).toList());
+      final existing = await _accounts();
+      for (final incoming in imported) {
+        final incomingName = incoming['username']?.toString().trim().toLowerCase() ?? '';
+        final existingIndex = existing.indexWhere((a) => a['username']?.toString().trim().toLowerCase() == incomingName);
+        if (existingIndex >= 0) {
+          final old = existing[existingIndex];
+          final sameManager = old['role']?.toString() == 'manager'
+              ? old['workspaceId']?.toString().trim() == workspace
+              : old['role']?.toString() == 'employee' && old['managerUsername']?.toString().trim().toLowerCase() == username && old['workspaceId']?.toString().trim() == workspace;
+          if (!sameManager) { setState(() => _error = 'يوجد حساب آخر بالاسم نفسه على هذا الهاتف؛ لم تُستبدل أي حسابات أخرى.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
+          existing[existingIndex] = incoming;
+        } else { existing.add(incoming); }
+      }
+      await prefs.setStringList(_accountsStorageKey, existing.map(jsonEncode).toList());
       final prefix = 'account_${Uri.encodeComponent(username)}_';
       for (final entry in records.entries) { await prefs.setString('$prefix${entry.key}', jsonEncode(entry.value)); }
       await prefs.setString('${prefix}app_settings', jsonEncode(Map<String, dynamic>.from(backup['settings'] as Map)));
@@ -9655,8 +9668,12 @@ class _HomePageState extends State<HomePage> {
             (a['role']?.toString() == 'manager' && a['username']?.toString().trim().toLowerCase() == currentUsername) ||
             (a['role']?.toString() == 'employee' && a['managerUsername']?.toString().trim().toLowerCase() == currentUsername && a['workspaceId']?.toString().trim() == currentWorkspace)
           ).toList();
-          final importedNames = importedAccounts.map((a) => a['username']?.toString().trim().toLowerCase() ?? '').where((v) => v.isNotEmpty).toSet();
-          latestAccounts.removeWhere((a) => importedNames.contains(a['username']?.toString().trim().toLowerCase()));
+          latestAccounts.removeWhere((a) => importedAccounts.any((incoming) {
+            final sameUsername = a['username']?.toString().trim().toLowerCase() == incoming['username']?.toString().trim().toLowerCase();
+            if (!sameUsername) return false;
+            if (incoming['role']?.toString() == 'manager') return a['role']?.toString() == 'manager' && a['workspaceId']?.toString().trim() == currentWorkspace;
+            return a['role']?.toString() == 'employee' && a['managerUsername']?.toString().trim().toLowerCase() == currentUsername && a['workspaceId']?.toString().trim() == currentWorkspace;
+          }));
           latestAccounts.addAll(importedAccounts);
           await prefs.setStringList(_accountsStorageKey, latestAccounts.map(jsonEncode).toList());
         }
