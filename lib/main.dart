@@ -8956,9 +8956,18 @@ class _HomePageState extends State<HomePage> {
       return false;
     }
     final prefs = await SharedPreferences.getInstance();
-    final secureRecordRaw = await _licenseSecureStorage.read(
-      key: _trialSecureRecordKey,
-    );
+    String? secureRecordRaw;
+    try {
+      secureRecordRaw = await _licenseSecureStorage.read(
+        key: _trialSecureRecordKey,
+      );
+    } catch (_) {
+      trialRecordValid.value = false;
+      msg(
+        'تعذر قراءة سجل التجربة الآمن على هذا الجهاز. يرجى التواصل مع مسؤول التطبيق.',
+      );
+      return false;
+    }
     Map<String, dynamic>? secureRecord;
     try {
       if (secureRecordRaw != null) {
