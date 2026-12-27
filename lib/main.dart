@@ -580,7 +580,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           authenticatedRole.value = 'employee';
           authenticatedUsername.value = username;
           employeeAllowedPages.value = {..._defaultEmployeePages};
-          _touch();
+
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
@@ -777,7 +777,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         : (authenticatedRole.value == 'manager'
               ? _pagePermissionLabels.keys.toSet()
               : {..._defaultEmployeePages});
-    _touch();
+
   }
 
   Future<void> _recoverLocalManagerPassword() async {
