@@ -242,7 +242,7 @@ class AuthGate extends StatefulWidget {
   State<AuthGate> createState() => _AuthGateState();
 }
 
-class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
+class _AuthGateState extends State<AuthGate> {
   bool _loading = true;
   bool _unlocked = false;
   final _user = TextEditingController();
@@ -258,7 +258,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     authLogoutSignal.addListener(_externalLogout);
     _loadAuth();
   }
@@ -580,7 +579,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           authenticatedRole.value = 'employee';
           authenticatedUsername.value = username;
           employeeAllowedPages.value = {..._defaultEmployeePages};
-
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
@@ -777,7 +775,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         : (authenticatedRole.value == 'manager'
               ? _pagePermissionLabels.keys.toSet()
               : {..._defaultEmployeePages});
-
   }
 
   Future<void> _recoverLocalManagerPassword() async {
@@ -888,7 +885,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     authLogoutSignal.removeListener(_externalLogout);
     _user.dispose();
     _pass.dispose();
