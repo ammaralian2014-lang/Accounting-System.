@@ -100,9 +100,7 @@ class ResponsiveDataTable extends StatelessWidget {
   }
 }
 
-const Duration _sessionIdleLimit = Duration(minutes: 5);
-const String _autoLockEnabledKey = 'business_account_auto_lock_enabled_v1';
-final ValueNotifier<bool> autoLockEnabled = ValueNotifier<bool>(true);
+const String _activeSessionUsernameKey = 'business_active_session_username_v1';
 const String _accountsStorageKey = 'business_account_users_v1';
 
 String _normalizeLocalAccountUsername(dynamic value) =>
@@ -174,7 +172,6 @@ final ValueNotifier<String> authenticatedRole = ValueNotifier<String>(
   'manager',
 );
 final ValueNotifier<String> authenticatedUsername = ValueNotifier<String>('');
-final ValueNotifier<int> authLockSignal = ValueNotifier<int>(0);
 final ValueNotifier<int> authLogoutSignal = ValueNotifier<int>(0);
 
 const Map<int, String> _pagePermissionLabels = {
@@ -248,8 +245,6 @@ class AuthGate extends StatefulWidget {
 class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   bool _loading = true;
   bool _unlocked = false;
-  DateTime? _backgroundAt;
-  Timer? _idleTimer;
   final _user = TextEditingController();
   final _pass = TextEditingController();
   final _licenseInput = TextEditingController();
@@ -264,9 +259,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    authLockSignal.addListener(_externalLock);
     authLogoutSignal.addListener(_externalLogout);
-    autoLockEnabled.addListener(_autoLockSettingChanged);
     _loadAuth();
   }
 
@@ -305,18 +298,49 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     if (savedLicense != null && !validLicense) {
       await _licenseSecureStorage.delete(key: _licenseStorageKey);
     }
-    autoLockEnabled.value = prefs.getBool(_autoLockEnabledKey) ?? true;
     final savedUsername = prefs.getString(_savedLoginUsernameKey) ?? '';
     final rememberLogin = prefs.getBool(_rememberLoginKey) ?? false;
     final savedPassword = rememberLogin
         ? await _licenseSecureStorage.read(key: _savedLoginPasswordKey)
         : null;
+    final activeSessionUsername =
+        (await _licenseSecureStorage.read(key: _activeSessionUsernameKey))
+            ?.trim()
+            .toLowerCase() ??
+        '';
+    Map<String, dynamic>? activeAccount;
+    if (activeSessionUsername.isNotEmpty) {
+      final accounts = await _accounts();
+      final matches = accounts.where((account) =>
+          _normalizeLocalAccountUsername(account['username']) ==
+          activeSessionUsername).toList();
+      if (matches.length == 1 && matches.single['active'] != false) {
+        activeAccount = matches.single;
+      } else {
+        await _licenseSecureStorage.delete(key: _activeSessionUsernameKey);
+      }
+    }
     if (!mounted) return;
+    if (activeAccount != null) {
+      authenticatedRole.value = activeAccount['role']?.toString() ?? 'employee';
+      authenticatedUsername.value = activeSessionUsername;
+      final rawPermissions = activeAccount['permissions'];
+      employeeAllowedPages.value = rawPermissions is List
+          ? rawPermissions
+                .map((e) => int.tryParse(e.toString()))
+                .whereType<int>()
+                .toSet()
+          : (authenticatedRole.value == 'manager'
+                ? _pagePermissionLabels.keys.toSet()
+                : {..._defaultEmployeePages});
+    }
     setState(() {
-      _user.text = savedUsername;
+      _user.text = savedUsername.isNotEmpty
+          ? savedUsername
+          : activeSessionUsername;
       _pass.text = savedPassword ?? '';
       _rememberLogin = rememberLogin;
-      _unlocked = false;
+      _unlocked = activeAccount != null;
       _loading = false;
     });
   }
@@ -547,6 +571,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         await prefs.setString(_savedLoginUsernameKey, username);
         await prefs.setBool(_rememberLoginKey, false);
         await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+        await _licenseSecureStorage.write(
+          key: _activeSessionUsernameKey,
+          value: username,
+        );
         if (mounted) {
           setState(() => _unlocked = true);
           authenticatedRole.value = 'employee';
@@ -721,6 +749,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_savedLoginUsernameKey, username);
     await prefs.setBool(_rememberLoginKey, _rememberLogin);
+    await _licenseSecureStorage.write(
+      key: _activeSessionUsernameKey,
+      value: username,
+    );
     if (_rememberLogin) {
       await _licenseSecureStorage.write(
         key: _savedLoginPasswordKey,
@@ -833,76 +865,31 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     } catch (e) { if (mounted) setState(() => _error = 'تعذرت استعادة النسخة الاحتياطية: $e'); }
   }
 
-  void _autoLockSettingChanged() {
-    if (!autoLockEnabled.value) {
-      _idleTimer?.cancel();
-      _idleTimer = null;
-    } else {
-      _touch();
-    }
-  }
-
-  void _touch() {
-    if (!_unlocked || !autoLockEnabled.value) return;
-    _idleTimer?.cancel();
-    _idleTimer = Timer(_sessionIdleLimit, _lock);
-  }
-
-  void _lock() {
-    _idleTimer?.cancel();
-    if (!mounted || !_unlocked) return;
-    setState(() {
-      _unlocked = false;
-      if (!_rememberLogin) _pass.clear();
-      _error = '';
-    });
-    authenticatedUsername.value = '';
-  }
-
-  void _externalLock() => _lock();
-
   Future<void> _externalLogout() async {
-    _idleTimer?.cancel();
+    await _licenseSecureStorage.delete(key: _activeSessionUsernameKey);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_savedLoginUsernameKey);
-    await prefs.setBool(_rememberLoginKey, false);
-    await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+    final rememberLogin = prefs.getBool(_rememberLoginKey) ?? false;
+    if (!rememberLogin) {
+      await prefs.remove(_savedLoginUsernameKey);
+      await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+    }
     if (!mounted) return;
     setState(() {
       _unlocked = false;
-      _user.clear();
-      _pass.clear();
-      _rememberLogin = false;
+      if (!rememberLogin) {
+        _user.clear();
+        _pass.clear();
+      }
+      _rememberLogin = rememberLogin;
       _error = '';
     });
     authenticatedUsername.value = '';
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
-      _backgroundAt ??= DateTime.now();
-    } else if (state == AppLifecycleState.resumed) {
-      final at = _backgroundAt;
-      _backgroundAt = null;
-      if (autoLockEnabled.value &&
-          at != null &&
-          DateTime.now().difference(at) >= _sessionIdleLimit)
-        _lock();
-      else
-        _touch();
-    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    authLockSignal.removeListener(_externalLock);
     authLogoutSignal.removeListener(_externalLogout);
-    autoLockEnabled.removeListener(_autoLockSettingChanged);
-    _idleTimer?.cancel();
     _user.dispose();
     _pass.dispose();
     _licenseInput.dispose();
@@ -916,13 +903,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     if (_loading)
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    if (_unlocked) {
-      return Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) => _touch(),
-        child: widget.child,
-      );
-    }
+    if (_unlocked) return widget.child;
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -1074,7 +1055,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                           },
                           title: const Text('تذكر بيانات تسجيل الدخول'),
                           subtitle: const Text(
-                            'يحفظ كلمة المرور بشكل مشفّر ويملؤها تلقائياً عند تسجيل الدخول، مع استمرار القفل بعد 5 دقائق وطلب الضغط على دخول.',
+                            'يحفظ كلمة المرور بشكل آمن ويملؤها تلقائياً عند تسجيل الدخول بعد تسجيل الخروج.',
                           ),
                           controlAffinity: ListTileControlAffinity.leading,
                         ),
@@ -1124,13 +1105,6 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
                             ),
                           ),
                         ],
-                        const Padding(
-                          padding: EdgeInsets.only(top: 14),
-                          child: Text(
-                            'يتم قفل التطبيق تلقائياً بعد 5 دقائق من عدم الاستخدام.',
-                            style: TextStyle(color: Colors.grey, fontSize: 12),
-                          ),
-                        ),
                       ],
                     ),
                   ),
@@ -18311,29 +18285,6 @@ class _HomePageState extends State<HomePage> {
           margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           child: Column(
             children: [
-              ValueListenableBuilder<bool>(
-                valueListenable: autoLockEnabled,
-                builder: (context, enabled, child) => SwitchListTile(
-                  secondary: const Icon(Icons.security),
-                  title: const Text('القفل التلقائي'),
-                  subtitle: Text(
-                    enabled
-                        ? 'مفعّل: يُقفل التطبيق بعد 5 دقائق من عدم الاستخدام'
-                        : 'معطّل: لن يُقفل التطبيق تلقائياً بسبب عدم الاستخدام',
-                  ),
-                  value: enabled,
-                  onChanged: (value) async {
-                    final prefs = await SharedPreferences.getInstance();
-                    await prefs.setBool(_autoLockEnabledKey, value);
-                    autoLockEnabled.value = value;
-                  },
-                ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.lock),
-                title: const Text('قفل الآن'),
-                onTap: () => authLockSignal.value++,
-              ),
               if (isManager)
                 ListTile(
                   leading: const Icon(Icons.manage_accounts),
