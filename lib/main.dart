@@ -2573,6 +2573,7 @@ class _HomePageState extends State<HomePage> {
       _accountScopedStorageKey('app_settings'),
       jsonEncode(settings),
     );
+    await _persistLocalTrialUsage();
     appDisplayNotifier.value = Map<String, dynamic>.from(
       defaultDisplaySettings()..addAll(
         settings['displaySettings'] is Map
@@ -8972,7 +8973,9 @@ class _HomePageState extends State<HomePage> {
         secureRecord['version'] != 1 ||
         secureRecord['device_id']?.toString() != _trialDeviceId) {
       trialRecordValid.value = false;
-      msg('تعذر التحقق من سجل التجربة المحفوظ على هذا الجهاز. لن نبدأ تجربة جديدة تلقائياً؛ يرجى التواصل مع مسؤول التطبيق.');
+      msg(
+        'تعذر التحقق من سجل التجربة المحفوظ على هذا الجهاز. لن نبدأ تجربة جديدة تلقائياً؛ يرجى التواصل مع مسؤول التطبيق.',
+      );
       return false;
     }
     final rawStart = secureRecord['started_at']?.toString() ??
