@@ -165,6 +165,8 @@ Future<bool> _verifyPermanentLicense(String token, String deviceId) async {
 }
 
 const String _trialStartedAtKey = 'business_trial_started_at_utc_v1';
+const String _trialSecureRecordKey = 'business_trial_device_record_v1';
+final ValueNotifier<bool> trialRecordValid = ValueNotifier<bool>(false);
 const Duration _trialDuration = Duration(days: 7);
 const int _trialItemLimit = 10;
 const int _trialSaleLimit = 5;
@@ -275,18 +277,12 @@ class _AuthGateState extends State<AuthGate> {
       }
       await prefs.setBool(blankWorkspaceKey, true);
     }
-    // يبدأ عدّ الأسبوع التجريبي من أول تشغيل، ولا يعاد ضبطه عند تسجيل الخروج.
-    if (prefs.getString(_trialStartedAtKey) == null) {
-      await prefs.setString(
-        _trialStartedAtKey,
-        DateTime.now().toUtc().toIso8601String(),
-      );
-    }
     try {
       _deviceId = (await const AndroidId().getId())?.trim() ?? '';
     } catch (_) {
       _deviceId = '';
     }
+    await _initializeLocalTrialRecord(prefs);
     final savedLicense = await _licenseSecureStorage.read(
       key: _licenseStorageKey,
     );
@@ -342,6 +338,63 @@ class _AuthGateState extends State<AuthGate> {
       _unlocked = activeAccount != null;
       _loading = false;
     });
+  }
+
+  Future<void> _initializeLocalTrialRecord(SharedPreferences prefs) async {
+    trialRecordValid.value = false;
+    if (_deviceId.isEmpty) return;
+
+    try {
+      final stored = await _licenseSecureStorage.read(
+        key: _trialSecureRecordKey,
+      );
+      if (stored != null && stored.isNotEmpty) {
+        final record = Map<String, dynamic>.from(jsonDecode(stored) as Map);
+        final recordedDevice = record['device_id']?.toString() ?? '';
+        final startedAt = record['started_at']?.toString() ?? '';
+        final parsedStart = DateTime.tryParse(startedAt)?.toUtc();
+        if (record['version'] != 1 ||
+            recordedDevice != _deviceId ||
+            parsedStart == null) {
+          // لا ننشئ تجربة جديدة عند وجود سجل غير صالح أو تابع لجهاز آخر.
+          return;
+        }
+        await prefs.setString(
+          _trialStartedAtKey,
+          parsedStart.toIso8601String(),
+        );
+        trialRecordValid.value = true;
+        return;
+      }
+
+      // ترحيل تاريخ التجربة القديم إلى التخزين الآمن دون تمديد المدة.
+      final legacyStart = DateTime.tryParse(
+        prefs.getString(_trialStartedAtKey) ?? '',
+      )?.toUtc();
+      final startedAt = legacyStart ?? DateTime.now().toUtc();
+      final record = jsonEncode({
+        'version': 1,
+        'device_id': _deviceId,
+        'started_at': startedAt.toIso8601String(),
+      });
+      await _licenseSecureStorage.write(
+        key: _trialSecureRecordKey,
+        value: record,
+      );
+      final verified = await _licenseSecureStorage.read(
+        key: _trialSecureRecordKey,
+      );
+      if (verified != record) return;
+      await prefs.setString(
+        _trialStartedAtKey,
+        startedAt.toIso8601String(),
+      );
+      trialRecordValid.value = true;
+    } catch (error, stackTrace) {
+      debugPrint('Initializing local trial record failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      trialRecordValid.value = false;
+    }
   }
 
   Future<List<Map<String, dynamic>>> _accounts() async {
@@ -8832,6 +8885,10 @@ class _HomePageState extends State<HomePage> {
 
   Future<bool> _trialAllows(String operation) async {
     if (permanentLicenseActive.value) return true;
+    if (!trialRecordValid.value) {
+      msg('تعذر التحقق من سجل التجربة المحفوظ على هذا الجهاز. لن نبدأ تجربة جديدة تلقائياً؛ يرجى التواصل مع مسؤول التطبيق.');
+      return false;
+    }
     final prefs = await SharedPreferences.getInstance();
     final rawStart = prefs.getString(_trialStartedAtKey);
     final startedAt = rawStart == null
