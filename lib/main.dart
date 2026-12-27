@@ -167,6 +167,7 @@ Future<bool> _verifyPermanentLicense(String token, String deviceId) async {
 const String _trialStartedAtKey = 'business_trial_started_at_utc_v1';
 const String _trialSecureRecordKey = 'business_trial_device_record_v1';
 final ValueNotifier<bool> trialRecordValid = ValueNotifier<bool>(false);
+String _trialDeviceId = '';
 const Duration _trialDuration = Duration(days: 7);
 const int _trialItemLimit = 10;
 const int _trialSaleLimit = 5;
@@ -282,6 +283,7 @@ class _AuthGateState extends State<AuthGate> {
     } catch (_) {
       _deviceId = '';
     }
+    _trialDeviceId = _deviceId;
     await _initializeLocalTrialRecord(prefs);
     final savedLicense = await _licenseSecureStorage.read(
       key: _licenseStorageKey,
@@ -2487,6 +2489,7 @@ class _HomePageState extends State<HomePage> {
       _accountScopedStorageKey('app_settings'),
       jsonEncode(settings),
     );
+    await _persistLocalTrialUsage();
     appDisplayNotifier.value = Map<String, dynamic>.from(
       defaultDisplaySettings()..addAll(
         settings['displaySettings'] is Map
@@ -2495,6 +2498,66 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> _persistLocalTrialUsage() async {
+    if (!trialRecordValid.value || _trialDeviceId.isEmpty) return;
+    try {
+      final stored = await _licenseSecureStorage.read(
+        key: _trialSecureRecordKey,
+      );
+      if (stored == null || stored.isEmpty) {
+        trialRecordValid.value = false;
+        return;
+      }
+      final record = Map<String, dynamic>.from(jsonDecode(stored) as Map);
+      if (record['version'] != 1 ||
+          record['device_id']?.toString() != _trialDeviceId ||
+          DateTime.tryParse(record['started_at']?.toString() ?? '') == null) {
+        trialRecordValid.value = false;
+        return;
+      }
+
+      final itemCount = data['items'] is List
+          ? (data['items'] as List).length
+          : 0;
+      final invoiceIds = <String>{};
+      final sales = data['sales'] is List ? data['sales'] as List : const [];
+      for (final row in sales) {
+        if (row is! Map ||
+            row['isCancelled'] == true ||
+            row['status']?.toString() == 'cancelled' ||
+            row['status']?.toString() == 'ملغاة') {
+          continue;
+        }
+        final id =
+            (row['invoiceId'] ?? row['invoiceNumber'] ?? row['createdAt'] ?? '')
+                .toString();
+        if (id.isNotEmpty) invoiceIds.add(id);
+      }
+
+      final previousItems = int.tryParse(
+        record['item_count']?.toString() ?? '0',
+      ) ?? 0;
+      final previousSales = int.tryParse(
+        record['sale_count']?.toString() ?? '0',
+      ) ?? 0;
+      record['item_count'] = math.max(previousItems, itemCount);
+      record['sale_count'] = math.max(previousSales, invoiceIds.length);
+      final updated = jsonEncode(record);
+      await _licenseSecureStorage.write(
+        key: _trialSecureRecordKey,
+        value: updated,
+      );
+      if (await _licenseSecureStorage.read(key: _trialSecureRecordKey) !=
+          updated) {
+        trialRecordValid.value = false;
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Persisting local trial usage failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      trialRecordValid.value = false;
+    }
   }
 
   Future<void> saveData() async {
@@ -8892,7 +8955,28 @@ class _HomePageState extends State<HomePage> {
       return false;
     }
     final prefs = await SharedPreferences.getInstance();
-    final rawStart = prefs.getString(_trialStartedAtKey);
+    final secureRecordRaw = await _licenseSecureStorage.read(
+      key: _trialSecureRecordKey,
+    );
+    Map<String, dynamic>? secureRecord;
+    try {
+      if (secureRecordRaw != null) {
+        secureRecord = Map<String, dynamic>.from(
+          jsonDecode(secureRecordRaw) as Map,
+        );
+      }
+    } catch (_) {
+      secureRecord = null;
+    }
+    if (secureRecord == null ||
+        secureRecord['version'] != 1 ||
+        secureRecord['device_id']?.toString() != _trialDeviceId) {
+      trialRecordValid.value = false;
+      msg('تعذر التحقق من سجل التجربة المحفوظ على هذا الجهاز. لن نبدأ تجربة جديدة تلقائياً؛ يرجى التواصل مع مسؤول التطبيق.');
+      return false;
+    }
+    final rawStart = secureRecord['started_at']?.toString() ??
+        prefs.getString(_trialStartedAtKey);
     final startedAt = rawStart == null
         ? null
         : DateTime.tryParse(rawStart)?.toUtc();
@@ -8907,7 +8991,14 @@ class _HomePageState extends State<HomePage> {
       );
       return false;
     }
-    if (operation == 'الأصناف' && data['items']!.length >= _trialItemLimit) {
+    final storedItemCount = int.tryParse(
+      secureRecord['item_count']?.toString() ?? '0',
+    ) ?? 0;
+    final storedSaleCount = int.tryParse(
+      secureRecord['sale_count']?.toString() ?? '0',
+    ) ?? 0;
+    if (operation == 'الأصناف' &&
+        math.max(storedItemCount, data['items']!.length) >= _trialItemLimit) {
       msg(
         'وصلت إلى الحد التجريبي: $_trialItemLimit أصناف. فعّل التطبيق لإضافة المزيد.',
       );
@@ -8925,7 +9016,7 @@ class _HomePageState extends State<HomePage> {
                 .toString();
         if (id.isNotEmpty) invoiceIds.add(id);
       }
-      if (invoiceIds.length >= _trialSaleLimit) {
+      if (math.max(storedSaleCount, invoiceIds.length) >= _trialSaleLimit) {
         msg(
           'وصلت إلى الحد التجريبي: $_trialSaleLimit فواتير مبيعات. فعّل التطبيق لإضافة المزيد.',
         );
