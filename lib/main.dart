@@ -778,28 +778,144 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _recoverLocalManagerPassword() async {
-    final username = _user.text.trim().toLowerCase();
-    if (username.isEmpty) { setState(() => _error = 'أدخل اسم المستخدم أولاً.'); return; }
+    final usernameController = TextEditingController(text: _user.text.trim());
+    final code = TextEditingController();
+    final first = TextEditingController();
+    final second = TextEditingController();
+    final values = await showDialog<List<String>>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('استرداد كلمة مرور المدير'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: usernameController,
+                  textDirection: TextDirection.ltr,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    labelText: 'اسم الحساب الذي نسيت كلمة مروره',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: code,
+                  textDirection: TextDirection.ltr,
+                  textCapitalization: TextCapitalization.none,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  keyboardType: TextInputType.visiblePassword,
+                  decoration: const InputDecoration(
+                    labelText: 'رمز استرداد الحساب',
+                  ),
+                ),
+                TextField(
+                  controller: first,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'كلمة المرور الجديدة',
+                  ),
+                ),
+                TextField(
+                  controller: second,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'تأكيد كلمة المرور',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, [
+                usernameController.text,
+                code.text,
+                first.text,
+                second.text,
+              ]),
+              child: const Text('إعادة التعيين'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (values == null) {
+      usernameController.dispose();
+      code.dispose();
+      first.dispose();
+      second.dispose();
+      return;
+    }
+
+    final username = _normalizeLocalAccountUsername(values[0]);
     final accounts = await _accounts();
-    final index = accounts.indexWhere((a) => a['username']?.toString().toLowerCase() == username && a['role']?.toString() == 'manager');
-    if (index < 0) { setState(() => _error = 'لم يتم العثور على حساب مدير بهذا الاسم على هذا الجهاز.'); return; }
-    final code = TextEditingController(), first = TextEditingController(), second = TextEditingController();
-    final values = await showDialog<List<String>>(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('استرداد كلمة مرور المدير'),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        TextField(controller: code, decoration: const InputDecoration(labelText: 'رمز استرداد الحساب'), textDirection: TextDirection.ltr),
-        TextField(controller: first, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة')),
-        TextField(controller: second, obscureText: true, decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور')),
-      ]),
-      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, [code.text, first.text, second.text]), child: const Text('إعادة التعيين'))],
-    ));
-    if (values == null) { code.dispose(); first.dispose(); second.dispose(); return; }
-    final account = accounts[index], rs = account['recoveryCodeSalt']?.toString() ?? '', rh = account['recoveryCodeHash']?.toString() ?? '';
-    final entered = values[0].replaceAll(RegExp(r'[\s-]'), '');
-    if (rs.isEmpty || rh.isEmpty || _passwordDigest(entered, rs) != rh) { setState(() => _error = 'رمز الاسترداد غير صحيح أو غير مُعدّ لهذا الحساب.'); }
-    else if (values[1].length < 6 || values[1] != values[2]) { setState(() => _error = 'كلمة المرور يجب أن تكون 6 أحرف على الأقل ومتطابقة.'); }
-    else { final salt = _newPasswordSalt(); account['passwordSalt'] = salt; account['passwordHash'] = _passwordDigest(values[1], salt); await _saveAccounts(accounts); final prefs = await SharedPreferences.getInstance(); await prefs.setBool(_rememberLoginKey, false); await _licenseSecureStorage.delete(key: _savedLoginPasswordKey); if (mounted) setState(() { _pass.clear(); _rememberLogin = false; _error = 'تم تغيير كلمة المرور. سجّل الدخول بالكلمة الجديدة.'; }); }
-    code.dispose(); first.dispose(); second.dispose();
+    final matches = accounts.where((account) =>
+        _normalizeLocalAccountUsername(account['username']) == username &&
+        account['role']?.toString() == 'manager').toList();
+    if (username.isEmpty) {
+      if (mounted) setState(() => _error = 'أدخل اسم الحساب أولاً.');
+    } else if (matches.length != 1) {
+      if (mounted) {
+        setState(() => _error = matches.isEmpty
+            ? 'لم يتم العثور على حساب مدير بهذا الاسم على هذا الجهاز.'
+            : 'يوجد أكثر من حساب مدير بهذا الاسم؛ تعذر تحديد الحساب الصحيح.');
+      }
+    } else {
+      final account = matches.single;
+      final salt = account['recoveryCodeSalt']?.toString() ?? '';
+      final hash = account['recoveryCodeHash']?.toString() ?? '';
+      // Base64URL uses '-' and '_' as valid characters. Remove whitespace only.
+      final enteredCode = values[1].replaceAll(RegExp(r'\s'), '');
+      if (salt.isEmpty ||
+          hash.isEmpty ||
+          _passwordDigest(enteredCode, salt) != hash) {
+        if (mounted) {
+          setState(() => _error =
+              'رمز الاسترداد غير صحيح أو غير مُعدّ لهذا الحساب.');
+        }
+      } else if (values[2].length < 6 || values[2] != values[3]) {
+        if (mounted) {
+          setState(() => _error =
+              'كلمة المرور يجب أن تكون 6 أحرف على الأقل ومتطابقة.');
+        }
+      } else {
+        final newSalt = _newPasswordSalt();
+        account['passwordSalt'] = newSalt;
+        account['passwordHash'] = _passwordDigest(values[2], newSalt);
+        final saved = await _saveAccounts(accounts);
+        if (!saved) {
+          if (mounted) {
+            setState(() => _error =
+                'تعذر حفظ كلمة المرور الجديدة. لم يتم تأكيد تغييرها.');
+          }
+        } else {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool(_rememberLoginKey, false);
+          await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+          if (mounted) {
+            setState(() {
+              _user.text = username;
+              _pass.clear();
+              _rememberLogin = false;
+              _error = 'تم تغيير كلمة المرور. سجّل الدخول بالكلمة الجديدة.';
+            });
+          }
+        }
+      }
+    }
+    usernameController.dispose();
+    code.dispose();
+    first.dispose();
+    second.dispose();
   }
 
   Future<void> _restoreAccountBackupBeforeLogin() async {
