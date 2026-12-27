@@ -8886,7 +8886,9 @@ class _HomePageState extends State<HomePage> {
   Future<bool> _trialAllows(String operation) async {
     if (permanentLicenseActive.value) return true;
     if (!trialRecordValid.value) {
-      msg('تعذر التحقق من سجل التجربة المحفوظ على هذا الجهاز. لن نبدأ تجربة جديدة تلقائياً؛ يرجى التواصل مع مسؤول التطبيق.');
+      msg(
+        'تعذر التحقق من سجل التجربة المحفوظ على هذا الجهاز. لن نبدأ تجربة جديدة تلقائياً؛ يرجى التواصل مع مسؤول التطبيق.',
+      );
       return false;
     }
     final prefs = await SharedPreferences.getInstance();
