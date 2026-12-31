@@ -3747,6 +3747,7 @@ class _HomePageState extends State<HomePage> {
                 <String>[])
             .contains(peerId))
           return;
+        if (!await _isActiveWorkspaceWorker(peerId)) return;
       }
       final queue = data['syncOutbox'] ?? <Map<String, dynamic>>[];
       final pending = queue
@@ -4440,7 +4441,8 @@ class _HomePageState extends State<HomePage> {
       if (authenticatedRole.value == 'manager' &&
           (connectionPeerId == null ||
               remoteDeviceId != connectionPeerId ||
-              !trustedDeviceIds.contains(connectionPeerId)))
+              !trustedDeviceIds.contains(connectionPeerId) ||
+              !await _isActiveWorkspaceWorker(connectionPeerId)))
         continue;
       if (processedIds.contains(operationId)) {
         acknowledgements.add(operationId);
@@ -4633,6 +4635,24 @@ class _HomePageState extends State<HomePage> {
     if (current == null || current.role == 'server') return;
     registry.rename(deviceId, alias);
     await prefs.setStringList(key, registry.devices.map((item) => jsonEncode(item.toJson())).toList());
+  }
+
+  Future<bool> _isActiveWorkspaceWorker(String deviceId) async {
+    if (deviceId.trim().isEmpty) return false;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(_syncPreferenceKey('workspace_devices')) ??
+        <String>[];
+    for (final entry in raw) {
+      try {
+        final device = WorkspaceDevice.fromJson(
+          Map<String, dynamic>.from(jsonDecode(entry) as Map),
+        );
+        if (device.deviceId == deviceId) {
+          return device.role == 'worker' && device.active;
+        }
+      } catch (_) {}
+    }
+    return false;
   }
 
   Future<List<int>> _workspaceDevicePermissions(
