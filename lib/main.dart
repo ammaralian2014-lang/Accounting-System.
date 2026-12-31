@@ -4305,6 +4305,9 @@ class _HomePageState extends State<HomePage> {
           }
           await saveData();
         }
+        if (trusted.contains(peerId)) {
+          await _markWorkspaceDeviceSynced(peerId);
+        }
       }
       msg('أكد الجهاز استلام البيانات الأولية بنجاح.');
       await _sendPendingSyncOperations(connectionId);
@@ -4357,6 +4360,9 @@ class _HomePageState extends State<HomePage> {
         changed = true;
       }
       if (changed) await saveData();
+      if (authenticatedRole.value == 'manager') {
+        await _markWorkspaceDeviceSynced(peerId);
+      }
       await _sendPendingSyncOperations(connectionId);
       return;
     }
@@ -4597,6 +4603,36 @@ class _HomePageState extends State<HomePage> {
     if (current == null || current.role == 'server') return;
     registry.rename(deviceId, alias);
     await prefs.setStringList(key, registry.devices.map((item) => jsonEncode(item.toJson())).toList());
+  }
+
+  Future<void> _markWorkspaceDeviceSynced(String deviceId) async {
+    if (deviceId.trim().isEmpty || authenticatedRole.value != 'manager') return;
+    final prefs = await SharedPreferences.getInstance();
+    final key = _syncPreferenceKey('workspace_devices');
+    final raw = prefs.getStringList(key) ?? <String>[];
+    final devices = <WorkspaceDevice>[];
+    for (final entry in raw) {
+      try {
+        devices.add(
+          WorkspaceDevice.fromJson(
+            Map<String, dynamic>.from(jsonDecode(entry) as Map),
+          ),
+        );
+      } catch (_) {}
+    }
+    final registry = WorkspaceDeviceRegistry(devices);
+    final device = registry.find(deviceId);
+    if (device == null || device.role != 'worker' || !device.active) return;
+    final now = DateTime.now().toUtc();
+    final updated = device.copyWith(lastSeenAt: now, lastSyncAt: now);
+    await prefs.setStringList(
+      key,
+      registry.devices
+          .map((item) => jsonEncode(
+                item.deviceId == deviceId ? updated.toJson() : item.toJson(),
+              ))
+          .toList(),
+    );
   }
 
   Future<void> _updateWorkspaceDevicePermissions(String deviceId, Set<int> permissions) async {
