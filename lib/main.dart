@@ -23,6 +23,7 @@ import 'bluetooth_sync_service.dart';
 import 'bluetooth_sync_page.dart';
 import 'bluetooth_sync_admin_pages.dart';
 import 'sync_pairing_policy.dart';
+import 'device_registry.dart';
 
 Map<String, dynamic> defaultDisplaySettings() => {
   'darkMode': false,
@@ -3383,6 +3384,20 @@ class _HomePageState extends State<HomePage> {
         .encode(List<int>.generate(32, (_) => tokenRandom.nextInt(256)))
         .replaceAll('=', '');
     await secureStorage.write(key: tokenKey, value: token);
+    await _saveWorkspaceDevice(
+      deviceId: remoteId,
+      alias: existing['deviceAlias']?.toString() ??
+          'موظف ${accounts.where((item) => item['role'] == 'employee').length}',
+      role: 'worker',
+      permissions: (existing['permissions'] is List
+              ? existing['permissions'] as List
+              : _defaultEmployeePages)
+          .map((value) => int.tryParse(value.toString()))
+          .whereType<int>()
+          .toSet(),
+      active: true,
+      markSeen: true,
+    );
     _authorizedSyncConnections[connectionId] = remoteId;
     await _bluetoothSync.send(connectionId, {
       'type': 'authorization',
@@ -4552,6 +4567,63 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  /// Persists the device-centric registry alongside the existing pairing data.
+  /// The account records remain untouched during this migration phase.
+  Future<void> _saveWorkspaceDevice({
+    required String deviceId,
+    required String alias,
+    required String role,
+    Set<int> permissions = const <int>{},
+    bool active = true,
+    bool markSeen = false,
+    bool markSynced = false,
+  }) async {
+    if (deviceId.trim().isEmpty || (role != 'server' && role != 'worker')) {
+      throw ArgumentError('Invalid workspace device identity');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final key = _syncPreferenceKey('workspace_devices');
+    final raw = prefs.getStringList(key) ?? <String>[];
+    final devices = <WorkspaceDevice>[];
+    for (final entry in raw) {
+      try {
+        devices.add(
+          WorkspaceDevice.fromJson(
+            Map<String, dynamic>.from(jsonDecode(entry) as Map),
+          ),
+        );
+      } catch (_) {
+        // Ignore malformed legacy entries; valid device records are preserved.
+      }
+    }
+    final registry = WorkspaceDeviceRegistry(devices);
+    final existing = registry.find(deviceId);
+    final now = DateTime.now().toUtc();
+    final device = WorkspaceDevice(
+      deviceId: deviceId,
+      alias: alias.trim().isEmpty
+          ? (role == 'server' ? 'الجهاز الرئيسي' : 'جهاز موظف')
+          : alias.trim(),
+      role: role,
+      permissions: permissions.isEmpty && existing != null
+          ? existing.permissions
+          : permissions,
+      active: active,
+      createdAt: existing?.createdAt ?? now,
+      lastSeenAt: markSeen ? now : existing?.lastSeenAt,
+      lastSyncAt: markSynced ? now : existing?.lastSyncAt,
+    );
+    final updated = <WorkspaceDevice>[
+      for (final item in registry.devices)
+        if (item.deviceId != deviceId) item,
+      device,
+    ];
+    await prefs.setStringList(
+      key,
+      updated.map((item) => jsonEncode(item.toJson())).toList(),
+    );
+  }
+
   Future<String> _syncDeviceId() async {
     final prefs = await SharedPreferences.getInstance();
     var id = prefs.getString('sync_device_id') ?? '';
@@ -4567,6 +4639,15 @@ class _HomePageState extends State<HomePage> {
         ).map((v) => v.toRadixString(16).padLeft(2, '0')).join();
       }
       await prefs.setString('sync_device_id', id);
+    }
+    if (authenticatedRole.value == 'manager') {
+      await _saveWorkspaceDevice(
+        deviceId: id,
+        alias: 'الجهاز الرئيسي',
+        role: 'server',
+        active: true,
+        markSeen: true,
+      );
     }
     return id;
   }
