@@ -50,8 +50,12 @@ void main() {
       workspaceId: 'workspace-a',
       secret: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY',
     );
-    expect(identity.proofFor('challenge-1'), identity.proofFor('challenge-1'));
-    expect(identity.proofFor('challenge-1'), isNot(identity.proofFor('challenge-2')));
+    final proof = identity.proofFor('challenge-1');
+    expect(proof, identity.proofFor('challenge-1'));
+    expect(proof, isNot(identity.proofFor('challenge-2')));
+    expect(identity.verifyProof('challenge-1', proof), isTrue);
+    expect(identity.verifyProof('challenge-2', proof), isFalse);
+    expect(identity.verifyProof('challenge-1', '${proof}0'), isFalse);
   });
 
   test('approved pairing secret migrates into secure workspace identity', () async {
