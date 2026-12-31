@@ -3114,9 +3114,7 @@ class _HomePageState extends State<HomePage> {
     final linked =
         hello['managerUsername']?.toString().trim().toLowerCase() ?? '';
     final employeeWorkspace = hello['workspaceId']?.toString().trim() ?? '';
-    if (hello['role']?.toString() != 'employee' ||
-        username.isEmpty ||
-        workspace.isEmpty) {
+    if (hello['role']?.toString() != 'employee' || workspace.isEmpty) {
       await _bluetoothSync.send(connectionId, {
         'type': 'authorization',
         'protocol': 1,
@@ -3135,9 +3133,11 @@ class _HomePageState extends State<HomePage> {
         })
         .where((e) => e.isNotEmpty)
         .toList();
-    final index = accounts.indexWhere(
-      (e) => e['username']?.toString().trim().toLowerCase() == username,
-    );
+    final index = username.isEmpty
+        ? -1
+        : accounts.indexWhere(
+            (e) => e['username']?.toString().trim().toLowerCase() == username,
+          );
     final existing = index >= 0 ? accounts[index] : <String, dynamic>{};
     final replacementKey = _syncPreferenceKey(
       'pending_device_replacement_username',
@@ -3202,6 +3202,52 @@ class _HomePageState extends State<HomePage> {
     final tokenKey =
         'bluetooth_trusted_device_${Uri.encodeComponent(managerUsername)}_$remoteId';
     final storedToken = await secureStorage.read(key: tokenKey);
+
+    // Device-first reconnect: an already-approved device may authenticate
+    // using its workspace-scoped cryptographic identity without presenting
+    // an employee username or local account ID.
+    if (trusted.contains(remoteId) &&
+        storedToken != null &&
+        storedToken.isNotEmpty &&
+        hello['deviceId']?.toString() == remoteId &&
+        employeeWorkspace == workspace &&
+        await _isActiveWorkspaceWorker(remoteId)) {
+      final challenge = hello['identityChallenge']?.toString() ?? '';
+      final proof = hello['identityProof']?.toString() ?? '';
+      var proofValid = false;
+      if (challenge.isNotEmpty && proof.isNotEmpty) {
+        try {
+          proofValid = DeviceIdentity(
+            deviceId: remoteId,
+            workspaceId: workspace,
+            secret: storedToken,
+          ).verifyProof(challenge, proof);
+        } catch (_) {
+          proofValid = false;
+        }
+      }
+      if (proofValid) {
+        final permissions = await _workspaceDevicePermissions(remoteId);
+        _authorizedSyncConnections[connectionId] = remoteId;
+        await _bluetoothSync.send(connectionId, {
+          'type': 'authorization',
+          'protocol': 2,
+          'approved': true,
+          'pairingToken': storedToken,
+          'forceSnapshot': hello['snapshotComplete'] != true,
+          'workspaceId': workspace,
+          'managerUsername': authenticatedUsername.value,
+          'businessSettings': _businessSettingsForSync(),
+          'permissions': permissions,
+        });
+        if (hello['snapshotComplete'] == true) {
+          await _sendPendingSyncOperations(connectionId);
+        }
+        await _markWorkspaceDeviceSynced(remoteId);
+        return;
+      }
+    }
+
     if (trusted.contains(remoteId)) {
       final alreadyLinkedToThisManager =
           existing.isNotEmpty &&
