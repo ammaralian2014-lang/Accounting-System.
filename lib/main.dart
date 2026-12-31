@@ -253,6 +253,7 @@ class _AuthGateState extends State<AuthGate> {
   final _licenseInput = TextEditingController();
   bool _showLoginPass = false;
   bool _rememberLogin = false;
+  bool _loginInProgress = false;
   String _deviceId = '';
   bool _activating = false;
   String _licenseMessage = '';
@@ -767,69 +768,119 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _login({bool freeTrial = false}) async {
-    if (!permanentLicenseActive.value && !freeTrial) {
-      if (mounted) {
-        setState(() => _error = 'أدخل رمز التنشيط أو جرّب النسخة التجريبية.');
+    if (_loginInProgress) return;
+    _loginInProgress = true;
+    try {
+      if (!permanentLicenseActive.value && !freeTrial) {
+        if (mounted) {
+          setState(() => _error = 'أدخل رمز التنشيط أو جرّب النسخة التجريبية.');
+        }
+        return;
       }
-      return;
-    }
-    final accounts = await _accounts();
-    final username = _user.text.trim().toLowerCase();
-    final matchingAccounts = accounts
-        .where((candidate) =>
-            _normalizeLocalAccountUsername(candidate['username']) == username)
-        .toList();
-    if (matchingAccounts.length > 1) {
-      if (mounted) {
-        setState(() => _error =
-            'يوجد أكثر من حساب محلي بالاسم نفسه. افتح إدارة الحسابات المحلية لحل التعارض قبل تسجيل الدخول.');
+      final username = _normalizeLocalAccountUsername(_user.text);
+      if (username.isEmpty) {
+        if (mounted) setState(() => _error = 'أدخل اسم المستخدم.');
+        return;
       }
-      return;
-    }
-    Map<String, dynamic>? account = matchingAccounts.isEmpty
-        ? null
-        : matchingAccounts.single;
-    if (account?['active'] == false) account = null;
-    final salt = account?['passwordSalt']?.toString() ?? '';
-    if (account == null ||
-        salt.isEmpty ||
-        account['passwordHash'] != _passwordDigest(_pass.text, salt)) {
-      setState(() => _error = 'اسم المستخدم أو كلمة المرور غير صحيحة.');
-      return;
-    }
-    if (!mounted) return;
-    final password = _pass.text;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_savedLoginUsernameKey, username);
-    await prefs.setBool(_rememberLoginKey, _rememberLogin);
-    await _licenseSecureStorage.write(
-      key: _activeSessionUsernameKey,
-      value: username,
-    );
-    if (_rememberLogin) {
+
+      // Local, per-account throttling. This is a temporary delay, not a
+      // permanent account lock; it remains fully offline.
+      final prefs = await SharedPreferences.getInstance();
+      final throttleId = sha256.convert(utf8.encode(username)).toString();
+      final attemptsKey = 'local_login_failed_attempts_$throttleId';
+      final blockedUntilKey = 'local_login_blocked_until_$throttleId';
+      final attempts = prefs.getInt(attemptsKey) ?? 0;
+      final blockedUntil = prefs.getInt(blockedUntilKey) ?? 0;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (blockedUntil > now) {
+        final seconds = ((blockedUntil - now) / 1000).ceil();
+        if (mounted) {
+          setState(() => _error =
+              'محاولات دخول كثيرة. انتظر $seconds ثانية ثم حاول مجدداً.');
+        }
+        return;
+      }
+
+      final accounts = await _accounts();
+      final matchingAccounts = accounts
+          .where((candidate) =>
+              _normalizeLocalAccountUsername(candidate['username']) == username)
+          .toList();
+      if (matchingAccounts.length > 1) {
+        if (mounted) {
+          setState(() => _error =
+              'يوجد أكثر من حساب محلي بالاسم نفسه. افتح إدارة الحسابات المحلية لحل التعارض قبل تسجيل الدخول.');
+        }
+        return;
+      }
+      Map<String, dynamic>? account = matchingAccounts.isEmpty
+          ? null
+          : matchingAccounts.single;
+      if (account?['active'] == false) account = null;
+      final salt = account?['passwordSalt']?.toString() ?? '';
+      if (account == null ||
+          salt.isEmpty ||
+          account['passwordHash'] != _passwordDigest(_pass.text, salt)) {
+        if (account != null) {
+          final nextAttempts = attempts + 1;
+          if (nextAttempts >= 5) {
+            final lockLevel = (nextAttempts - 5).clamp(0, 5);
+            final delaySeconds = (30 * (1 << lockLevel)).clamp(30, 900);
+            await prefs.setInt(attemptsKey, nextAttempts);
+            await prefs.setInt(
+              blockedUntilKey,
+              DateTime.now().millisecondsSinceEpoch + delaySeconds * 1000,
+            );
+            if (mounted) {
+              setState(() => _error =
+                  'كلمة المرور غير صحيحة. تم إيقاف المحاولات مؤقتاً لمدة $delaySeconds ثانية.');
+            }
+            return;
+          }
+          await prefs.setInt(attemptsKey, nextAttempts);
+        }
+        if (mounted) setState(() => _error = 'اسم المستخدم أو كلمة المرور غير صحيحة.');
+        return;
+      }
+
+      // A successful login clears only this account's consecutive failures.
+      await prefs.remove(attemptsKey);
+      await prefs.remove(blockedUntilKey);
+      if (!mounted) return;
+      final password = _pass.text;
+      await prefs.setString(_savedLoginUsernameKey, username);
+      await prefs.setBool(_rememberLoginKey, _rememberLogin);
       await _licenseSecureStorage.write(
-        key: _savedLoginPasswordKey,
-        value: password,
+        key: _activeSessionUsernameKey,
+        value: username,
       );
-    } else {
-      await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+      if (_rememberLogin) {
+        await _licenseSecureStorage.write(
+          key: _savedLoginPasswordKey,
+          value: password,
+        );
+      } else {
+        await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+      }
+      setState(() {
+        _unlocked = true;
+        _error = '';
+        if (!_rememberLogin) _pass.clear();
+      });
+      authenticatedRole.value = account['role']?.toString() ?? 'employee';
+      authenticatedUsername.value = username;
+      final rawPermissions = account['permissions'];
+      employeeAllowedPages.value = rawPermissions is List
+          ? rawPermissions
+                .map((e) => int.tryParse(e.toString()))
+                .whereType<int>()
+                .toSet()
+          : (authenticatedRole.value == 'manager'
+                ? _pagePermissionLabels.keys.toSet()
+                : {..._defaultEmployeePages});
+    } finally {
+      _loginInProgress = false;
     }
-    setState(() {
-      _unlocked = true;
-      _error = '';
-      if (!_rememberLogin) _pass.clear();
-    });
-    authenticatedRole.value = account['role']?.toString() ?? 'employee';
-    authenticatedUsername.value = username;
-    final rawPermissions = account['permissions'];
-    employeeAllowedPages.value = rawPermissions is List
-        ? rawPermissions
-              .map((e) => int.tryParse(e.toString()))
-              .whereType<int>()
-              .toSet()
-        : (authenticatedRole.value == 'manager'
-              ? _pagePermissionLabels.keys.toSet()
-              : {..._defaultEmployeePages});
   }
 
   Future<void> _recoverLocalManagerPassword() async {
