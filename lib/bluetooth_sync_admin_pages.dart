@@ -9,11 +9,15 @@ class TrustedBluetoothDevicesPage extends StatefulWidget {
     required this.storageKey,
     this.registryStorageKey,
     this.onRename,
+    this.onPermissionsChanged,
+    this.permissionLabels = const <int, String>{},
   });
   final Future<void> Function(String deviceId) onRevoke;
   final String storageKey;
   final String? registryStorageKey;
   final Future<void> Function(String deviceId, String alias)? onRename;
+  final Future<void> Function(String deviceId, Set<int> permissions)? onPermissionsChanged;
+  final Map<int, String> permissionLabels;
 
   @override
   State<TrustedBluetoothDevicesPage> createState() =>
@@ -50,6 +54,36 @@ class _TrustedBluetoothDevicesPageState
     controller.dispose();
     if (alias == null || alias.trim().isEmpty || widget.onRename == null) return;
     await widget.onRename!(id, alias.trim());
+    await _load();
+  }
+
+  Future<void> _editPermissions(String id) async {
+    final record = _registry[id];
+    if (record == null || record['role'] == 'server' || record['active'] == false || widget.onPermissionsChanged == null) return;
+    final raw = record['permissions'];
+    final selected = raw is List ? raw.map((value) => int.tryParse(value.toString())).whereType<int>().toSet() : <int>{};
+    final result = await showDialog<Set<int>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => AlertDialog(
+          title: Text('صلاحيات ${record['alias'] ?? 'الجهاز'}'),
+          content: SizedBox(width: 360, child: SingleChildScrollView(child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: widget.permissionLabels.entries.map((entry) => CheckboxListTile(
+              dense: true, contentPadding: EdgeInsets.zero, title: Text(entry.value),
+              value: selected.contains(entry.key),
+              onChanged: (value) => refresh(() { if (value == true) { selected.add(entry.key); } else { selected.remove(entry.key); } }),
+            )).toList(),
+          ))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, selected), child: const Text('حفظ الصلاحيات')),
+          ],
+        ),
+      ),
+    );
+    if (result == null) return;
+    await widget.onPermissionsChanged!(id, result);
     await _load();
   }
 
@@ -93,7 +127,11 @@ class _TrustedBluetoothDevicesPageState
               leading: const Icon(Icons.verified_user, color: Colors.green),
               title: Text(_registry[_devices[i]]?['alias']?.toString() ?? 'جهاز ${i + 1}'),
               subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [SelectableText(_devices[i]), Text('الصلاحيات: ${(_registry[_devices[i]]?['permissions'] as List?)?.length ?? 0}'), if (_registry[_devices[i]]?['lastSeenAt'] != null) Text('آخر ظهور: ${_registry[_devices[i]]!['lastSeenAt']}'), if (_registry[_devices[i]]?['lastSyncAt'] != null) Text('آخر مزامنة: ${_registry[_devices[i]]!['lastSyncAt']}')]),
-              trailing: Wrap(spacing: 0, children: [IconButton(tooltip: 'تغيير الاسم', icon: const Icon(Icons.edit_outlined), onPressed: widget.onRename == null ? null : () => _rename(_devices[i])), IconButton(tooltip: 'إلغاء الاعتماد', icon: const Icon(Icons.remove_circle_outline), onPressed: () => _revoke(_devices[i]))]),
+              trailing: Wrap(spacing: 0, children: [
+                IconButton(tooltip: 'تغيير الاسم', icon: const Icon(Icons.edit_outlined), onPressed: widget.onRename == null ? null : () => _rename(_devices[i])),
+                IconButton(tooltip: 'الصلاحيات', icon: const Icon(Icons.tune), onPressed: widget.onPermissionsChanged == null || _registry[_devices[i]]?['role'] == 'server' ? null : () => _editPermissions(_devices[i])),
+                IconButton(tooltip: 'إلغاء الاعتماد', icon: const Icon(Icons.remove_circle_outline), onPressed: () => _revoke(_devices[i]))
+              ]),
             ),
           ),
   );
