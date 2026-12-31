@@ -214,8 +214,9 @@ String _newPasswordSalt() => List.generate(
   16,
   (_) => math.Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
 ).join();
-String _passwordDigest(String value, String salt) {
+String _pbkdf2Digest(String value, String salt, {int iterations = 210000}) {
   // PBKDF2-HMAC-SHA256 with a per-account random salt.
+  if (iterations < 1) throw ArgumentError.value(iterations, 'iterations');
   final key = Uint8List.fromList(utf8.encode(value));
   final saltBytes = Uint8List.fromList(
     List.generate(
@@ -229,7 +230,7 @@ String _passwordDigest(String value, String salt) {
   final hmac = Hmac(sha256, key);
   var u = hmac.convert(block).bytes;
   final result = Uint8List.fromList(u);
-  for (var round = 1; round < 12000; round++) {
+  for (var round = 1; round < iterations; round++) {
     u = hmac.convert(u).bytes;
     for (var i = 0; i < result.length; i++) {
       result[i] ^= u[i];
@@ -237,6 +238,13 @@ String _passwordDigest(String value, String salt) {
   }
   return base64Url.encode(result);
 }
+
+// New account passwords use a stronger work factor. Recovery codes are already
+// high-entropy random secrets, so retain the legacy work factor for verification.
+String _passwordDigest(String value, String salt) =>
+    _pbkdf2Digest(value, salt, iterations: 210000);
+String _recoveryCodeDigest(String value, String salt) =>
+    _pbkdf2Digest(value, salt, iterations: 12000);
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key, required this.child});
@@ -740,7 +748,7 @@ class _AuthGateState extends State<AuthGate> {
         'username': username, 'passwordSalt': salt,
         'passwordHash': _passwordDigest(created['password']!, salt),
         'recoveryCodeSalt': recoverySalt,
-        'recoveryCodeHash': _passwordDigest(recoveryCode, recoverySalt),
+        'recoveryCodeHash': _recoveryCodeDigest(recoveryCode, recoverySalt),
         'role': 'manager', 'active': true, 'workspaceId': 'workspace_$username',
       };
       final saved = await _saveAccounts([...accounts, account]);
@@ -983,7 +991,7 @@ class _AuthGateState extends State<AuthGate> {
       final enteredCode = values[1].replaceAll(RegExp(r'\s'), '');
       if (salt.isEmpty ||
           hash.isEmpty ||
-          _passwordDigest(enteredCode, salt) != hash) {
+          _recoveryCodeDigest(enteredCode, salt) != hash) {
         if (mounted) {
           setState(() => _error =
               'رمز الاسترداد غير صحيح أو غير مُعدّ لهذا الحساب.');
@@ -1055,7 +1063,7 @@ class _AuthGateState extends State<AuthGate> {
       final rs = manager['recoveryCodeSalt']?.toString() ?? '', rh = manager['recoveryCodeHash']?.toString() ?? '';
       // Base64URL recovery codes may contain '-' and '_'; remove whitespace only.
       final normalized = entered[0].replaceAll(RegExp(r'\s'), '');
-      if (rs.isEmpty || rh.isEmpty || _passwordDigest(normalized, rs) != rh) { setState(() => _error = 'رمز الاسترداد غير صحيح.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
+      if (rs.isEmpty || rh.isEmpty || _recoveryCodeDigest(normalized, rs) != rh) { setState(() => _error = 'رمز الاسترداد غير صحيح.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
       if (entered[1].length < 6 || entered[1] != entered[2]) { setState(() => _error = 'كلمة المرور الجديدة غير صالحة أو غير متطابقة.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
       final records = Map<String, dynamic>.from(backup['data'] as Map);
       for (final entry in records.entries) { if (entry.value is! List || !(entry.value as List).every((row) => row is Map)) { setState(() => _error = 'قسم بيانات غير صالح في النسخة: ${entry.key}'); code.dispose(); pass.dispose(); confirm.dispose(); return; } }
@@ -17098,7 +17106,7 @@ class _HomePageState extends State<HomePage> {
     if (authenticatedRole.value != 'manager') { msg('إعداد رمز الاسترداد متاح للمدير فقط.'); return; }
     final account = await _currentLoginAccount(), username = authenticatedUsername.value.trim().toLowerCase();
     if (account.isEmpty || account['role']?.toString() != 'manager') { msg('تعذر تحديد حساب المدير الحالي.'); return; }
-    final code = _newAccountRecoveryCode(), salt = _newPasswordSalt(); account['recoveryCodeSalt'] = salt; account['recoveryCodeHash'] = _passwordDigest(code, salt);
+    final code = _newAccountRecoveryCode(), salt = _newPasswordSalt(); account['recoveryCodeSalt'] = salt; account['recoveryCodeHash'] = _recoveryCodeDigest(code, salt);
     final prefs = await SharedPreferences.getInstance();
     final rows = (prefs.getStringList(_accountsStorageKey) ?? <String>[]).map((raw) { try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); } catch (_) { return <String, dynamic>{}; } }).where((a) => a.isNotEmpty).toList();
     final index = rows.indexWhere((a) => a['role']?.toString() == 'manager' && a['username']?.toString().trim().toLowerCase() == username);
