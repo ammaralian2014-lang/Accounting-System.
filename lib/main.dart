@@ -241,8 +241,12 @@ String _pbkdf2Digest(String value, String salt, {int iterations = 210000}) {
 
 // New account passwords use a stronger work factor. Recovery codes are already
 // high-entropy random secrets, so retain the legacy work factor for verification.
-String _passwordDigest(String value, String salt) =>
-    _pbkdf2Digest(value, salt, iterations: 210000);
+String _pbkdf2PasswordWorker(List<String> args) =>
+    _pbkdf2Digest(args[0], args[1], iterations: 210000);
+
+// Run the expensive password derivation away from the UI isolate.
+Future<String> _passwordDigestAsync(String value, String salt) =>
+    compute(_pbkdf2PasswordWorker, [value, salt]);
 String _recoveryCodeDigest(String value, String salt) =>
     _pbkdf2Digest(value, salt, iterations: 12000);
 
@@ -627,7 +631,7 @@ class _AuthGateState extends State<AuthGate> {
           {
             'username': username,
             'passwordSalt': salt,
-            'passwordHash': _passwordDigest(created['p']!, salt),
+            'passwordHash': await _passwordDigestAsync(created['p']!, salt),
             'role': 'employee',
             'active': true,
             'accountId': accountId,
@@ -758,7 +762,7 @@ class _AuthGateState extends State<AuthGate> {
       final recoverySalt = _newPasswordSalt();
       final account = <String, dynamic>{
         'username': username, 'passwordSalt': salt,
-        'passwordHash': _passwordDigest(created['password']!, salt),
+        'passwordHash': await _passwordDigestAsync(created['password']!, salt),
         'recoveryCodeSalt': recoverySalt,
         'recoveryCodeHash': _recoveryCodeDigest(recoveryCode, recoverySalt),
         'role': 'manager', 'active': true, 'workspaceId': 'workspace_$username',
@@ -840,7 +844,7 @@ class _AuthGateState extends State<AuthGate> {
       final salt = account?['passwordSalt']?.toString() ?? '';
       if (account == null ||
           salt.isEmpty ||
-          !_constantTimeEquals(account['passwordHash']?.toString() ?? '', _passwordDigest(_pass.text, salt))) {
+          !_constantTimeEquals(account['passwordHash']?.toString() ?? '', await _passwordDigestAsync(_pass.text, salt))) {
         if (account != null) {
           final nextAttempts = attempts + 1;
           if (nextAttempts >= 5) {
@@ -1018,7 +1022,7 @@ class _AuthGateState extends State<AuthGate> {
         final newRecoveryCode = _newAccountRecoveryCode();
         final newRecoverySalt = _newPasswordSalt();
         account['passwordSalt'] = newSalt;
-        account['passwordHash'] = _passwordDigest(values[2], newSalt);
+        account['passwordHash'] = await _passwordDigestAsync(values[2], newSalt);
         // Rotate the recovery code after every successful local recovery.
         account['recoveryCodeSalt'] = newRecoverySalt;
         account['recoveryCodeHash'] =
@@ -1120,7 +1124,7 @@ class _AuthGateState extends State<AuthGate> {
       final newRecoveryCode = _newAccountRecoveryCode();
       final newRecoverySalt = _newPasswordSalt();
       manager['passwordSalt'] = salt;
-      manager['passwordHash'] = _passwordDigest(entered[1], salt);
+      manager['passwordHash'] = await _passwordDigestAsync(entered[1], salt);
       // A restored recovery code is single-use; issue a fresh code on this device.
       manager['recoveryCodeSalt'] = newRecoverySalt;
       manager['recoveryCodeHash'] =
