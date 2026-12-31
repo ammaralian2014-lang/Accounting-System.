@@ -824,8 +824,8 @@ class _AuthGateState extends State<AuthGate> {
         if (account != null) {
           final nextAttempts = attempts + 1;
           if (nextAttempts >= 5) {
-            final lockLevel = (nextAttempts - 5).clamp(0, 5);
-            final delaySeconds = (30 * (1 << lockLevel)).clamp(30, 900);
+            final lockLevel = (nextAttempts - 5).clamp(0, 5).toInt();
+            final delaySeconds = (30 * (1 << lockLevel)).clamp(30, 900).toInt();
             await prefs.setInt(attemptsKey, nextAttempts);
             await prefs.setInt(
               blockedUntilKey,
