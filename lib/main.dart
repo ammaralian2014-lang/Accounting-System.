@@ -3243,7 +3243,6 @@ class _HomePageState extends State<HomePage> {
         if (hello['snapshotComplete'] == true) {
           await _sendPendingSyncOperations(connectionId);
         }
-        await _markWorkspaceDeviceSynced(remoteId);
         return;
       }
     }
