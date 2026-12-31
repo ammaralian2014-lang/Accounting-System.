@@ -1,0 +1,92 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+abstract interface class DeviceSecretStore {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+}
+
+class FlutterDeviceSecretStore implements DeviceSecretStore {
+  FlutterDeviceSecretStore([FlutterSecureStorage? storage])
+    : _storage = storage ?? const FlutterSecureStorage();
+
+  final FlutterSecureStorage _storage;
+
+  @override
+  Future<String?> read(String key) => _storage.read(key: key);
+
+  @override
+  Future<void> write(String key, String value) =>
+      _storage.write(key: key, value: value);
+}
+
+/// Local cryptographic identity for a physical device.
+/// The secret is never stored in SharedPreferences or sent over Bluetooth.
+class DeviceIdentity {
+  DeviceIdentity({
+    required this.deviceId,
+    required this.workspaceId,
+    required this.secret,
+  });
+
+  final String deviceId;
+  final String workspaceId;
+  final String secret;
+
+  String proofFor(String challenge) {
+    if (challenge.trim().isEmpty) {
+      throw ArgumentError.value(challenge, 'challenge');
+    }
+    final key = base64Url.decode(secret);
+    final message = utf8.encode('$workspaceId|$deviceId|$challenge');
+    return Hmac(sha256, key).convert(message).toString();
+  }
+}
+
+class DeviceIdentityRepository {
+  DeviceIdentityRepository(this._store);
+
+  final DeviceSecretStore _store;
+
+  String _key(String workspaceId, String deviceId) =>
+      'workspace_device_secret_v1_${Uri.encodeComponent(workspaceId)}_${Uri.encodeComponent(deviceId)}';
+
+  Future<DeviceIdentity> loadOrCreate({
+    required String deviceId,
+    required String workspaceId,
+  }) async {
+    final id = deviceId.trim();
+    final workspace = workspaceId.trim();
+    if (id.isEmpty || workspace.isEmpty) {
+      throw ArgumentError('Device ID and workspace ID are required.');
+    }
+    final key = _key(workspace, id);
+    var secret = await _store.read(key);
+    if (secret == null || secret.isEmpty) {
+      final random = math.Random.secure();
+      secret = base64Url
+          .encode(List<int>.generate(32, (_) => random.nextInt(256)))
+          .replaceAll('=', '');
+      await _store.write(key, secret);
+      final verified = await _store.read(key);
+      if (verified != secret) {
+        throw StateError('Secure device identity could not be verified.');
+      }
+    }
+    try {
+      if (base64Url.decode(secret).length != 32) {
+        throw const FormatException('Invalid device secret length.');
+      }
+    } catch (_) {
+      throw const FormatException('Stored device identity is invalid.');
+    }
+    return DeviceIdentity(
+      deviceId: id,
+      workspaceId: workspace,
+      secret: secret,
+    );
+  }
+}
