@@ -2924,6 +2924,7 @@ class _HomePageState extends State<HomePage> {
     String action,
     String section, {
     String? recordId,
+    String? deviceId,
     Map<String, dynamic>? details,
   }) {
     final log = data['auditLog'];
@@ -2935,6 +2936,7 @@ class _HomePageState extends State<HomePage> {
       'recordId': recordId,
       'user': _auditActor(),
       'userRole': authenticatedRole.value,
+      if (deviceId != null && deviceId.isNotEmpty) 'deviceId': deviceId,
       'deviceTimestamp': DateTime.now().toIso8601String(),
       if (details != null) 'details': details,
     });
@@ -4658,10 +4660,12 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final actor = _auditActor();
+    final deviceId = await _syncDeviceId();
     final auditedRecord = <String, dynamic>{
       ...record,
       'createdBy': actor,
       'createdByRole': authenticatedRole.value,
+      'createdByDeviceId': deviceId,
     };
     setState(() {
       data[key]!.add(auditedRecord);
@@ -4672,6 +4676,7 @@ class _HomePageState extends State<HomePage> {
             record['id']?.toString() ??
             record['invoiceId']?.toString() ??
             record['expenseId']?.toString(),
+        deviceId: deviceId,
         details: {
           'record': Map<String, dynamic>.from(auditedRecord),
           if (record['invoiceId'] != null) 'invoiceId': record['invoiceId'],
@@ -4733,6 +4738,7 @@ class _HomePageState extends State<HomePage> {
     if (ok == true) {
       if (index < 0 || index >= data[key]!.length) return;
       final removed = Map<String, dynamic>.from(data[key]![index]);
+      final deviceId = await _syncDeviceId();
       Map<String, dynamic>? linkedAdjustmentExpense;
       if (key == 'stockAdjustments') {
         final adjustmentId = removed['adjustmentId']?.toString() ?? '';
@@ -4759,6 +4765,7 @@ class _HomePageState extends State<HomePage> {
               removed['id']?.toString() ??
               removed['invoiceId']?.toString() ??
               removed['adjustmentId']?.toString(),
+          deviceId: deviceId,
           details: {
             'deletedRecord': removed,
             if (removed['invoiceNumber'] != null)
