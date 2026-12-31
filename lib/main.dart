@@ -246,6 +246,18 @@ String _passwordDigest(String value, String salt) =>
 String _recoveryCodeDigest(String value, String salt) =>
     _pbkdf2Digest(value, salt, iterations: 12000);
 
+// Compare derived secrets without returning early at the first differing byte.
+bool _constantTimeEquals(String left, String right) {
+  var difference = left.length ^ right.length;
+  final length = left.length > right.length ? left.length : right.length;
+  for (var i = 0; i < length; i++) {
+    final a = i < left.length ? left.codeUnitAt(i) : 0;
+    final b = i < right.length ? right.codeUnitAt(i) : 0;
+    difference |= a ^ b;
+  }
+  return difference == 0;
+}
+
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key, required this.child});
   final Widget child;
@@ -828,7 +840,7 @@ class _AuthGateState extends State<AuthGate> {
       final salt = account?['passwordSalt']?.toString() ?? '';
       if (account == null ||
           salt.isEmpty ||
-          account['passwordHash'] != _passwordDigest(_pass.text, salt)) {
+          !_constantTimeEquals(account['passwordHash']?.toString() ?? '', _passwordDigest(_pass.text, salt))) {
         if (account != null) {
           final nextAttempts = attempts + 1;
           if (nextAttempts >= 5) {
@@ -991,7 +1003,7 @@ class _AuthGateState extends State<AuthGate> {
       final enteredCode = values[1].replaceAll(RegExp(r'\s'), '');
       if (salt.isEmpty ||
           hash.isEmpty ||
-          _recoveryCodeDigest(enteredCode, salt) != hash) {
+          !_constantTimeEquals(hash, _recoveryCodeDigest(enteredCode, salt))) {
         if (mounted) {
           setState(() => _error =
               'رمز الاسترداد غير صحيح أو غير مُعدّ لهذا الحساب.');
@@ -1063,7 +1075,7 @@ class _AuthGateState extends State<AuthGate> {
       final rs = manager['recoveryCodeSalt']?.toString() ?? '', rh = manager['recoveryCodeHash']?.toString() ?? '';
       // Base64URL recovery codes may contain '-' and '_'; remove whitespace only.
       final normalized = entered[0].replaceAll(RegExp(r'\s'), '');
-      if (rs.isEmpty || rh.isEmpty || _recoveryCodeDigest(normalized, rs) != rh) { setState(() => _error = 'رمز الاسترداد غير صحيح.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
+      if (rs.isEmpty || rh.isEmpty || !_constantTimeEquals(rh, _recoveryCodeDigest(normalized, rs))) { setState(() => _error = 'رمز الاسترداد غير صحيح.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
       if (entered[1].length < 6 || entered[1] != entered[2]) { setState(() => _error = 'كلمة المرور الجديدة غير صالحة أو غير متطابقة.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
       final records = Map<String, dynamic>.from(backup['data'] as Map);
       for (final entry in records.entries) { if (entry.value is! List || !(entry.value as List).every((row) => row is Map)) { setState(() => _error = 'قسم بيانات غير صالح في النسخة: ${entry.key}'); code.dispose(); pass.dispose(); confirm.dispose(); return; } }
