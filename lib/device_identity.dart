@@ -37,11 +37,16 @@ class DeviceIdentity {
   final String workspaceId;
   final String secret;
 
+  static List<int> _decodeSecret(String value) {
+    final normalized = value + ('=' * ((4 - value.length % 4) % 4));
+    return base64Url.decode(normalized);
+  }
+
   String proofFor(String challenge) {
     if (challenge.trim().isEmpty) {
       throw ArgumentError.value(challenge, 'challenge');
     }
-    final key = base64Url.decode(secret);
+    final key = _decodeSecret(secret);
     final message = utf8.encode('$workspaceId|$deviceId|$challenge');
     return Hmac(sha256, key).convert(message).toString();
   }
@@ -68,7 +73,7 @@ class DeviceIdentityRepository {
       throw ArgumentError('Device ID and workspace ID are required.');
     }
     try {
-      if (base64Url.decode(secret).length != 32) {
+      if (DeviceIdentity._decodeSecret(secret).length != 32) {
         throw const FormatException('Invalid pairing secret length.');
       }
     } catch (_) {
@@ -111,7 +116,7 @@ class DeviceIdentityRepository {
       }
     }
     try {
-      if (base64Url.decode(secret).length != 32) {
+      if (DeviceIdentity._decodeSecret(secret).length != 32) {
         throw const FormatException('Invalid device secret length.');
       }
     } catch (_) {
