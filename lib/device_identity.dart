@@ -50,6 +50,17 @@ class DeviceIdentity {
     final message = utf8.encode('$workspaceId|$deviceId|$challenge');
     return Hmac(sha256, key).convert(message).toString();
   }
+
+  /// Compares a received proof without exiting on the first mismatching byte.
+  bool verifyProof(String challenge, String suppliedProof) {
+    if (suppliedProof.length != 64) return false;
+    final expected = proofFor(challenge);
+    var difference = 0;
+    for (var i = 0; i < expected.length; i++) {
+      difference |= expected.codeUnitAt(i) ^ suppliedProof.codeUnitAt(i);
+    }
+    return difference == 0;
+  }
 }
 
 class DeviceIdentityRepository {
