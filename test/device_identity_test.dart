@@ -54,6 +54,36 @@ void main() {
     expect(identity.proofFor('challenge-1'), isNot(identity.proofFor('challenge-2')));
   });
 
+  test('approved pairing secret migrates into secure workspace identity', () async {
+    final store = MemorySecretStore();
+    final repository = DeviceIdentityRepository(store);
+    const token = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY';
+    final identity = await repository.adoptApprovedSecret(
+      deviceId: 'device-1',
+      workspaceId: 'workspace-a',
+      secret: token,
+    );
+    expect(identity.secret, token);
+    expect(store.values, hasLength(1));
+  });
+
+  test('migration refuses to overwrite a different device secret', () async {
+    final store = MemorySecretStore();
+    final repository = DeviceIdentityRepository(store);
+    await repository.loadOrCreate(
+      deviceId: 'device-1',
+      workspaceId: 'workspace-a',
+    );
+    expect(
+      () => repository.adoptApprovedSecret(
+        deviceId: 'device-1',
+        workspaceId: 'workspace-a',
+        secret: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY',
+      ),
+      throwsStateError,
+    );
+  });
+
   test('empty identifiers are rejected', () async {
     final repository = DeviceIdentityRepository(MemorySecretStore());
     expect(
