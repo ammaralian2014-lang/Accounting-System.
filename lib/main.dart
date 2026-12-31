@@ -3563,6 +3563,27 @@ class _HomePageState extends State<HomePage> {
       _accountsStorageKey,
       accounts.map(jsonEncode).toList(),
     );
+    final registryKey = _syncPreferenceKey('workspace_devices');
+    final rawDevices = prefs.getStringList(registryKey) ?? <String>[];
+    final devices = <WorkspaceDevice>[];
+    for (final raw in rawDevices) {
+      try {
+        devices.add(
+          WorkspaceDevice.fromJson(
+            Map<String, dynamic>.from(jsonDecode(raw) as Map),
+          ),
+        );
+      } catch (_) {}
+    }
+    final registry = WorkspaceDeviceRegistry(devices);
+    final registered = registry.find(deviceId);
+    if (registered != null && registered.role == 'worker') {
+      registry.revoke(deviceId);
+      await prefs.setStringList(
+        registryKey,
+        registry.devices.map((item) => jsonEncode(item.toJson())).toList(),
+      );
+    }
     if (mounted) setState(() {});
   }
 
