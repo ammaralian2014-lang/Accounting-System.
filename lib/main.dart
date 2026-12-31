@@ -1015,8 +1015,14 @@ class _AuthGateState extends State<AuthGate> {
         }
       } else {
         final newSalt = _newPasswordSalt();
+        final newRecoveryCode = _newAccountRecoveryCode();
+        final newRecoverySalt = _newPasswordSalt();
         account['passwordSalt'] = newSalt;
         account['passwordHash'] = _passwordDigest(values[2], newSalt);
+        // Rotate the recovery code after every successful local recovery.
+        account['recoveryCodeSalt'] = newRecoverySalt;
+        account['recoveryCodeHash'] =
+            _recoveryCodeDigest(newRecoveryCode, newRecoverySalt);
         final saved = await _saveAccounts(accounts);
         if (!saved) {
           if (mounted) {
@@ -1032,8 +1038,39 @@ class _AuthGateState extends State<AuthGate> {
               _user.text = username;
               _pass.clear();
               _rememberLogin = false;
-              _error = 'تم تغيير كلمة المرور. سجّل الدخول بالكلمة الجديدة.';
+              _error = 'تم تغيير كلمة المرور ورمز الاسترداد. سجّل الدخول بالكلمة الجديدة.';
             });
+            await showDialog<void>(
+              context: context,
+              barrierDismissible: false,
+              builder: (ctx) => AlertDialog(
+                title: const Text('رمز استرداد جديد'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('تم إبطال الرمز السابق. احفظ هذا الرمز الجديد خارج الهاتف؛ لن نتمكن من عرضه مرة أخرى.'),
+                    const SizedBox(height: 12),
+                    SelectableText(
+                      newRecoveryCode,
+                      textDirection: TextDirection.ltr,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Clipboard.setData(ClipboardData(text: newRecoveryCode)),
+                      icon: const Icon(Icons.copy),
+                      label: const Text('نسخ الرمز'),
+                    ),
+                  ],
+                ),
+                actions: [
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('احتفظت بالرمز'),
+                  ),
+                ],
+              ),
+            );
           }
         }
       }
@@ -1079,7 +1116,15 @@ class _AuthGateState extends State<AuthGate> {
       if (entered[1].length < 6 || entered[1] != entered[2]) { setState(() => _error = 'كلمة المرور الجديدة غير صالحة أو غير متطابقة.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
       final records = Map<String, dynamic>.from(backup['data'] as Map);
       for (final entry in records.entries) { if (entry.value is! List || !(entry.value as List).every((row) => row is Map)) { setState(() => _error = 'قسم بيانات غير صالح في النسخة: ${entry.key}'); code.dispose(); pass.dispose(); confirm.dispose(); return; } }
-      final salt = _newPasswordSalt(); manager['passwordSalt'] = salt; manager['passwordHash'] = _passwordDigest(entered[1], salt);
+      final salt = _newPasswordSalt();
+      final newRecoveryCode = _newAccountRecoveryCode();
+      final newRecoverySalt = _newPasswordSalt();
+      manager['passwordSalt'] = salt;
+      manager['passwordHash'] = _passwordDigest(entered[1], salt);
+      // A restored recovery code is single-use; issue a fresh code on this device.
+      manager['recoveryCodeSalt'] = newRecoverySalt;
+      manager['recoveryCodeHash'] =
+          _recoveryCodeDigest(newRecoveryCode, newRecoverySalt);
       final imported = accounts.where((a) => (a['role']?.toString() == 'manager' && a['username']?.toString().trim().toLowerCase() == username) || (a['role']?.toString() == 'employee' && a['managerUsername']?.toString().trim().toLowerCase() == username && a['workspaceId']?.toString().trim() == workspace)).toList();
       final prefs = await SharedPreferences.getInstance();
       final existing = await _accounts();
@@ -1167,7 +1212,45 @@ class _AuthGateState extends State<AuthGate> {
         );
       }
       await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
-      if (mounted) setState(() { _user.text = username; _pass.clear(); _rememberLogin = false; _error = 'تمت استعادة الحساب والبيانات. أدخل كلمة المرور الجديدة لتسجيل الدخول.'; });
+      if (mounted) {
+        setState(() {
+          _user.text = username;
+          _pass.clear();
+          _rememberLogin = false;
+          _error = 'تمت استعادة الحساب والبيانات وتغيير رمز الاسترداد. أدخل كلمة المرور الجديدة لتسجيل الدخول.';
+        });
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: const Text('رمز استرداد جديد'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('تم إبطال الرمز الموجود في النسخة الاحتياطية. احفظ هذا الرمز الجديد خارج الهاتف؛ لن نتمكن من عرضه مرة أخرى.'),
+                const SizedBox(height: 12),
+                SelectableText(
+                  newRecoveryCode,
+                  textDirection: TextDirection.ltr,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => Clipboard.setData(ClipboardData(text: newRecoveryCode)),
+                  icon: const Icon(Icons.copy),
+                  label: const Text('نسخ الرمز'),
+                ),
+              ],
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('احتفظت بالرمز'),
+              ),
+            ],
+          ),
+        );
+      }
       code.dispose(); pass.dispose(); confirm.dispose();
     } catch (e) { if (mounted) setState(() => _error = 'تعذرت استعادة النسخة الاحتياطية: $e'); }
   }
