@@ -24,7 +24,8 @@ class FlutterDeviceSecretStore implements DeviceSecretStore {
 }
 
 /// Local cryptographic identity for a physical device.
-/// The secret is never stored in SharedPreferences or sent over Bluetooth.
+/// Approved pairing material is kept in Android secure storage and is not
+/// transmitted again as part of later identity proofs.
 class DeviceIdentity {
   DeviceIdentity({
     required this.deviceId,
