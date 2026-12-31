@@ -7,6 +7,7 @@ import 'package:cryptography/cryptography.dart' as crypt;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:android_id/android_id.dart';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
