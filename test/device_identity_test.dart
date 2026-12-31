@@ -1,0 +1,77 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:business_accounting_system/device_identity.dart';
+
+class MemorySecretStore implements DeviceSecretStore {
+  final values = <String, String>{};
+
+  @override
+  Future<String?> read(String key) async => values[key];
+
+  @override
+  Future<void> write(String key, String value) async {
+    values[key] = value;
+  }
+}
+
+void main() {
+  test('identity secret is stable for the same workspace and device', () async {
+    final store = MemorySecretStore();
+    final repository = DeviceIdentityRepository(store);
+    final first = await repository.loadOrCreate(
+      deviceId: 'device-1',
+      workspaceId: 'workspace-a',
+    );
+    final second = await repository.loadOrCreate(
+      deviceId: 'device-1',
+      workspaceId: 'workspace-a',
+    );
+    expect(second.secret, first.secret);
+    expect(store.values, hasLength(1));
+  });
+
+  test('different workspaces receive isolated secrets', () async {
+    final store = MemorySecretStore();
+    final repository = DeviceIdentityRepository(store);
+    final first = await repository.loadOrCreate(
+      deviceId: 'device-1',
+      workspaceId: 'workspace-a',
+    );
+    final second = await repository.loadOrCreate(
+      deviceId: 'device-1',
+      workspaceId: 'workspace-b',
+    );
+    expect(second.secret, isNot(first.secret));
+    expect(store.values, hasLength(2));
+  });
+
+  test('proof is deterministic and bound to the challenge', () async {
+    final identity = DeviceIdentity(
+      deviceId: 'device-1',
+      workspaceId: 'workspace-a',
+      secret: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY',
+    );
+    expect(identity.proofFor('challenge-1'), identity.proofFor('challenge-1'));
+    expect(identity.proofFor('challenge-1'), isNot(identity.proofFor('challenge-2')));
+  });
+
+  test('empty identifiers are rejected', () async {
+    final repository = DeviceIdentityRepository(MemorySecretStore());
+    expect(
+      () => repository.loadOrCreate(deviceId: '', workspaceId: 'workspace-a'),
+      throwsArgumentError,
+    );
+  });
+
+  test('invalid stored secrets are rejected', () async {
+    final store = MemorySecretStore()
+      ..values['workspace_device_secret_v1_workspace-a_device-1'] = 'bad';
+    final repository = DeviceIdentityRepository(store);
+    expect(
+      () => repository.loadOrCreate(
+        deviceId: 'device-1',
+        workspaceId: 'workspace-a',
+      ),
+      throwsFormatException,
+    );
+  });
+}
