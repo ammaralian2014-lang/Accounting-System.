@@ -4569,6 +4569,19 @@ class _HomePageState extends State<HomePage> {
 
   /// Persists the device-centric registry alongside the existing pairing data.
   /// The account records remain untouched during this migration phase.
+  Future<void> _renameWorkspaceDevice(String deviceId, String alias) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = _syncPreferenceKey('workspace_devices');
+    final raw = prefs.getStringList(key) ?? <String>[];
+    final devices = <WorkspaceDevice>[];
+    for (final entry in raw) { try { devices.add(WorkspaceDevice.fromJson(Map<String, dynamic>.from(jsonDecode(entry) as Map))); } catch (_) {} }
+    final registry = WorkspaceDeviceRegistry(devices);
+    final current = registry.find(deviceId);
+    if (current == null || current.role == 'server') return;
+    registry.rename(deviceId, alias);
+    await prefs.setStringList(key, registry.devices.map((item) => jsonEncode(item.toJson())).toList());
+  }
+
   Future<void> _saveWorkspaceDevice({
     required String deviceId,
     required String alias,
@@ -18840,7 +18853,9 @@ class _HomePageState extends State<HomePage> {
         MaterialPageRoute(
           builder: (_) => TrustedBluetoothDevicesPage(
             onRevoke: _revokeTrustedSyncDevice,
+            onRename: _renameWorkspaceDevice,
             storageKey: _syncPreferenceKey('trusted_bluetooth_devices'),
+            registryStorageKey: _syncPreferenceKey('workspace_devices'),
           ),
         ),
       );
