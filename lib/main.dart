@@ -3221,12 +3221,11 @@ class _HomePageState extends State<HomePage> {
           challenge.isNotEmpty &&
           suppliedProof.isNotEmpty) {
         try {
-          final expectedProof = DeviceIdentity(
+          identityProofValid = DeviceIdentity(
             deviceId: remoteId,
             workspaceId: workspace,
             secret: storedToken,
-          ).proofFor(challenge);
-          identityProofValid = expectedProof == suppliedProof;
+          ).verifyProof(challenge, suppliedProof);
         } catch (_) {
           identityProofValid = false;
         }
