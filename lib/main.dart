@@ -1002,7 +1002,8 @@ class _AuthGateState extends State<AuthGate> {
       ));
       if (entered == null) { code.dispose(); pass.dispose(); confirm.dispose(); return; }
       final rs = manager['recoveryCodeSalt']?.toString() ?? '', rh = manager['recoveryCodeHash']?.toString() ?? '';
-      final normalized = entered[0].replaceAll(RegExp(r'[\s-]'), '');
+      // Base64URL recovery codes may contain '-' and '_'; remove whitespace only.
+      final normalized = entered[0].replaceAll(RegExp(r'\s'), '');
       if (rs.isEmpty || rh.isEmpty || _passwordDigest(normalized, rs) != rh) { setState(() => _error = 'رمز الاسترداد غير صحيح.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
       if (entered[1].length < 6 || entered[1] != entered[2]) { setState(() => _error = 'كلمة المرور الجديدة غير صالحة أو غير متطابقة.'); code.dispose(); pass.dispose(); confirm.dispose(); return; }
       final records = Map<String, dynamic>.from(backup['data'] as Map);
