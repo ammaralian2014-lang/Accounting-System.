@@ -1087,7 +1087,7 @@ class _AuthGateState extends State<AuthGate> {
             !await prefs.setBool(_rememberLoginKey, false)) {
           throw StateError('تعذر تحديث إعدادات تسجيل الدخول.');
         }
-      } catch (writeError) {
+      } catch (_) {
         final rolledBack = await restorePreviousValues();
         throw StateError(
           rolledBack
