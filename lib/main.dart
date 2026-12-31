@@ -3873,6 +3873,23 @@ class _HomePageState extends State<HomePage> {
       }
       return;
     }
+    if (type == 'permissionsUpdate') {
+      if (authenticatedRole.value != 'employee' || _authorizedSyncConnections[connectionId] != 'manager') return;
+      final raw = message['permissions'];
+      if (raw is! List) return;
+      final permissions = raw.map((value) => int.tryParse(value.toString())).whereType<int>().where(_pagePermissionLabels.containsKey).toSet();
+      final prefs = await SharedPreferences.getInstance();
+      final accounts = (prefs.getStringList(_accountsStorageKey) ?? <String>[])
+          .map((entry) { try { return Map<String, dynamic>.from(jsonDecode(entry) as Map); } catch (_) { return <String, dynamic>{}; } }).toList();
+      final index = accounts.indexWhere((item) => item['username']?.toString().trim().toLowerCase() == authenticatedUsername.value.trim().toLowerCase());
+      if (index < 0 || accounts[index]['role'] == 'manager') return;
+      accounts[index]['permissions'] = permissions.toList()..sort();
+      await prefs.setStringList(_accountsStorageKey, accounts.map(jsonEncode).toList());
+      employeeAllowedPages.value = permissions;
+      if (mounted) setState(() {});
+      msg('تم تحديث صلاحيات هذا الجهاز من المدير.');
+      return;
+    }
     if (type == 'authorization') {
       final account = await _currentLoginAccount();
       final expectedManager =
@@ -4580,6 +4597,37 @@ class _HomePageState extends State<HomePage> {
     if (current == null || current.role == 'server') return;
     registry.rename(deviceId, alias);
     await prefs.setStringList(key, registry.devices.map((item) => jsonEncode(item.toJson())).toList());
+  }
+
+  Future<void> _updateWorkspaceDevicePermissions(String deviceId, Set<int> permissions) async {
+    final prefs = await SharedPreferences.getInstance();
+    final registryKey = _syncPreferenceKey('workspace_devices');
+    final devices = (prefs.getStringList(registryKey) ?? <String>[])
+        .map((raw) {
+          try { return WorkspaceDevice.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map)); }
+          catch (_) { return null; }
+        }).whereType<WorkspaceDevice>().toList();
+    final registry = WorkspaceDeviceRegistry(devices);
+    final device = registry.find(deviceId);
+    if (device == null || device.role != 'worker' || !device.active) return;
+    final accounts = (prefs.getStringList(_accountsStorageKey) ?? <String>[])
+        .map((raw) {
+          try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); }
+          catch (_) { return <String, dynamic>{}; }
+        }).where((account) => account.isNotEmpty).toList();
+    final accountIndex = accounts.indexWhere((account) => account['deviceId']?.toString() == deviceId);
+    if (accountIndex < 0) { msg('تعذر العثور على حساب الموظف المرتبط بهذا الجهاز؛ لم تُحفظ الصلاحيات.'); return; }
+    final sorted = permissions.where(_pagePermissionLabels.containsKey).toList()..sort();
+    accounts[accountIndex]['permissions'] = sorted;
+    await prefs.setStringList(_accountsStorageKey, accounts.map(jsonEncode).toList());
+    registry.setPermissions(deviceId, sorted.toSet());
+    await prefs.setStringList(registryKey, registry.devices.map((item) => jsonEncode(item.toJson())).toList());
+    for (final entry in _authorizedSyncConnections.entries.toList()) {
+      if (entry.value == deviceId) {
+        await _bluetoothSync.send(entry.key, {'type': 'permissionsUpdate', 'protocol': 1, 'permissions': sorted});
+      }
+    }
+    msg('تم حفظ صلاحيات الجهاز وتطبيقها عند الاتصال.');
   }
 
   Future<void> _saveWorkspaceDevice({
@@ -18854,6 +18902,8 @@ class _HomePageState extends State<HomePage> {
           builder: (_) => TrustedBluetoothDevicesPage(
             onRevoke: _revokeTrustedSyncDevice,
             onRename: _renameWorkspaceDevice,
+            onPermissionsChanged: _updateWorkspaceDevicePermissions,
+            permissionLabels: _pagePermissionLabels,
             storageKey: _syncPreferenceKey('trusted_bluetooth_devices'),
             registryStorageKey: _syncPreferenceKey('workspace_devices'),
           ),
