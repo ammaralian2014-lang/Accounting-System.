@@ -4471,6 +4471,7 @@ class _HomePageState extends State<HomePage> {
                       'createdAt',
                       'createdBy',
                       'createdByRole',
+                      'createdByDeviceId',
                     ];
                     row['invoiceId'] ??= invoiceId;
                     for (final field in sharedFields) {
