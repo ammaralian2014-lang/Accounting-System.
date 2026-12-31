@@ -1024,11 +1024,78 @@ class _AuthGateState extends State<AuthGate> {
           existing[existingIndex] = incoming;
         } else { existing.add(incoming); }
       }
-      await prefs.setStringList(_accountsStorageKey, existing.map(jsonEncode).toList());
       final prefix = 'account_${Uri.encodeComponent(username)}_';
-      for (final entry in records.entries) { await prefs.setString('$prefix${entry.key}', jsonEncode(entry.value)); }
-      await prefs.setString('${prefix}app_settings', jsonEncode(Map<String, dynamic>.from(backup['settings'] as Map)));
-      await prefs.setString(_savedLoginUsernameKey, username); await prefs.setBool(_rememberLoginKey, false); await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+      final settingsKey = '${prefix}app_settings';
+      final keysToUpdate = <String>[
+        _accountsStorageKey,
+        ...records.keys.map((key) => '$prefix$key'),
+        settingsKey,
+        _savedLoginUsernameKey,
+        _rememberLoginKey,
+      ];
+      // Keep the previous values so a failed write can be rolled back.
+      final previousValues = <String, Object?>{
+        for (final key in keysToUpdate) key: prefs.get(key),
+      };
+      Future<bool> restorePreviousValues() async {
+        var restored = true;
+        for (final entry in previousValues.entries) {
+          final value = entry.value;
+          bool ok;
+          if (value == null) {
+            ok = await prefs.remove(entry.key);
+          } else if (value is String) {
+            ok = await prefs.setString(entry.key, value);
+          } else if (value is bool) {
+            ok = await prefs.setBool(entry.key, value);
+          } else if (value is int) {
+            ok = await prefs.setInt(entry.key, value);
+          } else if (value is double) {
+            ok = await prefs.setDouble(entry.key, value);
+          } else if (value is List<String>) {
+            ok = await prefs.setStringList(entry.key, value);
+          } else {
+            ok = false;
+          }
+          restored = restored && ok;
+        }
+        return restored;
+      }
+
+      try {
+        if (!await prefs.setStringList(
+          _accountsStorageKey,
+          existing.map(jsonEncode).toList(),
+        )) {
+          throw StateError('تعذر حفظ حسابات النسخة.');
+        }
+        for (final entry in records.entries) {
+          if (!await prefs.setString(
+            '$prefix${entry.key}',
+            jsonEncode(entry.value),
+          )) {
+            throw StateError('تعذر حفظ بيانات النسخة: ${entry.key}');
+          }
+        }
+        if (!await prefs.setString(
+          settingsKey,
+          jsonEncode(Map<String, dynamic>.from(backup['settings'] as Map)),
+        )) {
+          throw StateError('تعذر حفظ إعدادات النسخة.');
+        }
+        if (!await prefs.setString(_savedLoginUsernameKey, username) ||
+            !await prefs.setBool(_rememberLoginKey, false)) {
+          throw StateError('تعذر تحديث إعدادات تسجيل الدخول.');
+        }
+      } catch (writeError) {
+        final rolledBack = await restorePreviousValues();
+        throw StateError(
+          rolledBack
+              ? 'فشلت الكتابة وتمت إعادة البيانات السابقة.'
+              : 'فشلت الكتابة وتعذر تأكيد استعادة جميع البيانات السابقة.',
+        );
+      }
+      await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
       if (mounted) setState(() { _user.text = username; _pass.clear(); _rememberLogin = false; _error = 'تمت استعادة الحساب والبيانات. أدخل كلمة المرور الجديدة لتسجيل الدخول.'; });
       code.dispose(); pass.dispose(); confirm.dispose();
     } catch (e) { if (mounted) setState(() => _error = 'تعذرت استعادة النسخة الاحتياطية: $e'); }
