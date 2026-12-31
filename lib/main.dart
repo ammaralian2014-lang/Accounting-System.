@@ -1037,7 +1037,13 @@ class _AuthGateState extends State<AuthGate> {
         } else {
           final prefs = await SharedPreferences.getInstance();
           await prefs.setBool(_rememberLoginKey, false);
-          await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+          // The new recovery code is already saved. A secure-storage cleanup
+          // failure must not prevent showing that one-time code to the user.
+          try {
+            await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+          } catch (_) {
+            // Login remembering is disabled; stale saved credentials are ignored.
+          }
           if (mounted) {
             setState(() {
               _user.text = username;
@@ -1216,7 +1222,13 @@ class _AuthGateState extends State<AuthGate> {
               : 'فشلت الكتابة وتعذر تأكيد استعادة جميع البيانات السابقة.',
         );
       }
-      await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+      // Restore is committed and the rotated code is ready to display.
+      // Do not let a secure-storage cleanup failure hide the only copy of it.
+      try {
+        await _licenseSecureStorage.delete(key: _savedLoginPasswordKey);
+      } catch (_) {
+        // Login remembering is disabled; stale saved credentials are ignored.
+      }
       if (mounted) {
         setState(() {
           _user.text = username;
