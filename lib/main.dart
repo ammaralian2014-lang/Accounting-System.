@@ -4656,35 +4656,82 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Future<void> _updateWorkspaceDevicePermissions(String deviceId, Set<int> permissions) async {
+  Future<void> _updateWorkspaceDevicePermissions(
+    String deviceId,
+    Set<int> permissions,
+  ) async {
     final prefs = await SharedPreferences.getInstance();
     final registryKey = _syncPreferenceKey('workspace_devices');
     final devices = (prefs.getStringList(registryKey) ?? <String>[])
         .map((raw) {
-          try { return WorkspaceDevice.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map)); }
-          catch (_) { return null; }
-        }).whereType<WorkspaceDevice>().toList();
+          try {
+            return WorkspaceDevice.fromJson(
+              Map<String, dynamic>.from(jsonDecode(raw) as Map),
+            );
+          } catch (_) {
+            return null;
+          }
+        })
+        .whereType<WorkspaceDevice>()
+        .toList();
     final registry = WorkspaceDeviceRegistry(devices);
     final device = registry.find(deviceId);
     if (device == null || device.role != 'worker' || !device.active) return;
+
+    final sorted = permissions
+        .where(_pagePermissionLabels.containsKey)
+        .toList()
+      ..sort();
+
+    // The device registry is authoritative; the legacy employee account is
+    // updated only as a compatibility mirror during the migration.
+    registry.setPermissions(deviceId, sorted.toSet());
+    await prefs.setStringList(
+      registryKey,
+      registry.devices.map((item) => jsonEncode(item.toJson())).toList(),
+    );
+
     final accounts = (prefs.getStringList(_accountsStorageKey) ?? <String>[])
         .map((raw) {
-          try { return Map<String, dynamic>.from(jsonDecode(raw) as Map); }
-          catch (_) { return <String, dynamic>{}; }
-        }).where((account) => account.isNotEmpty).toList();
-    final accountIndex = accounts.indexWhere((account) => account['deviceId']?.toString() == deviceId);
-    if (accountIndex < 0) { msg('تعذر العثور على حساب الموظف المرتبط بهذا الجهاز؛ لم تُحفظ الصلاحيات.'); return; }
-    final sorted = permissions.where(_pagePermissionLabels.containsKey).toList()..sort();
-    accounts[accountIndex]['permissions'] = sorted;
-    await prefs.setStringList(_accountsStorageKey, accounts.map(jsonEncode).toList());
-    registry.setPermissions(deviceId, sorted.toSet());
-    await prefs.setStringList(registryKey, registry.devices.map((item) => jsonEncode(item.toJson())).toList());
+          try {
+            return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+          } catch (_) {
+            return <String, dynamic>{};
+          }
+        })
+        .where((account) => account.isNotEmpty)
+        .toList();
+    final accountIndex = accounts.indexWhere(
+      (account) => account['deviceId']?.toString() == deviceId,
+    );
+    if (accountIndex >= 0) {
+      accounts[accountIndex]['permissions'] = sorted;
+      await prefs.setStringList(
+        _accountsStorageKey,
+        accounts.map(jsonEncode).toList(),
+      );
+    }
+
+    var delivered = false;
     for (final entry in _authorizedSyncConnections.entries.toList()) {
       if (entry.value == deviceId) {
-        await _bluetoothSync.send(entry.key, {'type': 'permissionsUpdate', 'protocol': 1, 'permissions': sorted});
+        try {
+          await _bluetoothSync.send(entry.key, {
+            'type': 'permissionsUpdate',
+            'protocol': 1,
+            'permissions': sorted,
+          });
+          delivered = true;
+        } catch (_) {
+          // Keep the registry update; the next authorized sync can retry it.
+        }
       }
     }
-    msg('تم حفظ صلاحيات الجهاز وتطبيقها عند الاتصال.');
+    msg(
+      delivered
+          ? 'تم حفظ صلاحيات الجهاز وإرسالها إليه.'
+          : 'تم حفظ صلاحيات الجهاز، وستصل إليه عند الاتصال القادم.',
+    );
   }
 
   Future<void> _saveWorkspaceDevice({
