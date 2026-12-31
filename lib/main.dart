@@ -3014,19 +3014,42 @@ class _HomePageState extends State<HomePage> {
           key: _syncPairingTokenKey(),
         );
         final prefs = await SharedPreferences.getInstance();
+        final workspaceId = account['workspaceId']?.toString() ?? '';
+        final challenge = List<int>.generate(
+          24,
+          (_) => math.Random.secure().nextInt(256),
+        ).map((value) => value.toRadixString(16).padLeft(2, '0')).join();
+        String? identityProof;
+        if (pairingToken != null && workspaceId.isNotEmpty) {
+          try {
+            identityProof = DeviceIdentity(
+              deviceId: deviceId,
+              workspaceId: workspaceId,
+              secret: pairingToken,
+            ).proofFor(challenge);
+          } catch (_) {
+            // Keep the legacy token path available for older pairings.
+          }
+        }
         await _bluetoothSync.send(event.connectionId!, {
           'type': 'hello',
-          'protocol': 1,
+          'protocol': 2,
           'deviceId': deviceId,
           'role': authenticatedRole.value,
           'user': authenticatedUsername.value,
           'accountId': account['accountId']?.toString(),
           'managerUsername': account['managerUsername']?.toString(),
-          'workspaceId': account['workspaceId']?.toString(),
+          'workspaceId': workspaceId,
           'snapshotComplete':
               prefs.getBool(_syncPreferenceKey('initial_snapshot_complete')) ==
               true,
-          if (pairingToken != null) 'pairingToken': pairingToken,
+          if (identityProof != null) ...{
+            'identityChallenge': challenge,
+            'identityProof': identityProof,
+          },
+          // Protocol 1 peers still use the legacy pairing token.
+          if (identityProof == null && pairingToken != null)
+            'pairingToken': pairingToken,
         });
       } catch (error) {
         msg('تعذر بدء المزامنة: $error');
@@ -3190,10 +3213,30 @@ class _HomePageState extends State<HomePage> {
           existing['workspaceId']?.toString().trim() == workspace &&
           existing['deviceAddress']?.toString() == peerAddress;
       final suppliedToken = hello['pairingToken']?.toString() ?? '';
+      final challenge = hello['identityChallenge']?.toString() ?? '';
+      final suppliedProof = hello['identityProof']?.toString() ?? '';
+      var identityProofValid = false;
+      if (storedToken != null &&
+          storedToken.isNotEmpty &&
+          challenge.isNotEmpty &&
+          suppliedProof.isNotEmpty) {
+        try {
+          final expectedProof = DeviceIdentity(
+            deviceId: remoteId,
+            workspaceId: workspace,
+            secret: storedToken,
+          ).proofFor(challenge);
+          identityProofValid = expectedProof == suppliedProof;
+        } catch (_) {
+          identityProofValid = false;
+        }
+      }
+      final legacyTokenValid =
+          suppliedToken.isNotEmpty && suppliedToken == storedToken;
       if (alreadyLinkedToThisManager &&
           storedToken != null &&
           storedToken.isNotEmpty &&
-          suppliedToken == storedToken) {
+          (identityProofValid || legacyTokenValid)) {
         await _adoptDevicePairingIdentity(
           deviceId: remoteId,
           workspaceId: workspace,
