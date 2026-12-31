@@ -24,6 +24,7 @@ import 'bluetooth_sync_page.dart';
 import 'bluetooth_sync_admin_pages.dart';
 import 'sync_pairing_policy.dart';
 import 'device_registry.dart';
+import 'device_identity.dart';
 
 Map<String, dynamic> defaultDisplaySettings() => {
   'darkMode': false,
@@ -3193,6 +3194,11 @@ class _HomePageState extends State<HomePage> {
           storedToken != null &&
           storedToken.isNotEmpty &&
           suppliedToken == storedToken) {
+        await _adoptDevicePairingIdentity(
+          deviceId: remoteId,
+          workspaceId: workspace,
+          pairingToken: storedToken,
+        );
         // A previously approved device must prove possession of its saved token.
         // If the first approval packet was lost, require a fresh manager approval
         // rather than silently trusting a device that only claims the same IDs.
@@ -3391,6 +3397,11 @@ class _HomePageState extends State<HomePage> {
         .encode(List<int>.generate(32, (_) => tokenRandom.nextInt(256)))
         .replaceAll('=', '');
     await secureStorage.write(key: tokenKey, value: token);
+    await _adoptDevicePairingIdentity(
+      deviceId: remoteId,
+      workspaceId: workspace,
+      pairingToken: token,
+    );
     final approvedPermissions = await _workspaceDevicePermissions(
       remoteId,
       fallback: existing['permissions'] is List
@@ -3970,6 +3981,11 @@ class _HomePageState extends State<HomePage> {
         await secureStorage.write(
           key: _syncPairingTokenKey(),
           value: suppliedPairingToken,
+        );
+        await _adoptDevicePairingIdentity(
+          deviceId: await _syncDeviceId(),
+          workspaceId: respondingWorkspace,
+          pairingToken: suppliedPairingToken,
         );
         _authorizedSyncConnections[connectionId] = 'manager';
         final prefs = await SharedPreferences.getInstance();
@@ -4837,6 +4853,24 @@ class _HomePageState extends State<HomePage> {
     await prefs.setStringList(
       key,
       updated.map((item) => jsonEncode(item.toJson())).toList(),
+    );
+  }
+
+  Future<void> _adoptDevicePairingIdentity({
+    required String deviceId,
+    required String workspaceId,
+    required String pairingToken,
+  }) async {
+    if (deviceId.trim().isEmpty ||
+        workspaceId.trim().isEmpty ||
+        pairingToken.trim().isEmpty) {
+      throw ArgumentError('بيانات هوية الجهاز غير مكتملة.');
+    }
+    final repository = DeviceIdentityRepository(FlutterDeviceSecretStore());
+    await repository.adoptApprovedSecret(
+      deviceId: deviceId,
+      workspaceId: workspaceId,
+      secret: pairingToken,
     );
   }
 
