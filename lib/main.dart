@@ -3203,6 +3203,15 @@ class _HomePageState extends State<HomePage> {
             accounts.map(jsonEncode).toList(),
           );
         }
+        final trustedPermissions = await _workspaceDevicePermissions(
+          remoteId,
+          fallback: existing['permissions'] is List
+              ? (existing['permissions'] as List)
+                  .map((value) => int.tryParse(value.toString()))
+                  .whereType<int>()
+                  .toList()
+              : [..._defaultEmployeePages],
+        );
         _authorizedSyncConnections[connectionId] = remoteId;
         await _bluetoothSync.send(connectionId, {
           'type': 'authorization',
@@ -3214,9 +3223,7 @@ class _HomePageState extends State<HomePage> {
           'managerUsername': authenticatedUsername.value,
           'accountId': existing['accountId']?.toString(),
           'businessSettings': _businessSettingsForSync(),
-          'permissions': existing['permissions'] is List
-              ? existing['permissions']
-              : [..._defaultEmployeePages],
+          'permissions': trustedPermissions,
         });
         if (hello['snapshotComplete'] == true)
           await _sendPendingSyncOperations(connectionId);
@@ -3384,17 +3391,21 @@ class _HomePageState extends State<HomePage> {
         .encode(List<int>.generate(32, (_) => tokenRandom.nextInt(256)))
         .replaceAll('=', '');
     await secureStorage.write(key: tokenKey, value: token);
+    final approvedPermissions = await _workspaceDevicePermissions(
+      remoteId,
+      fallback: existing['permissions'] is List
+          ? (existing['permissions'] as List)
+              .map((value) => int.tryParse(value.toString()))
+              .whereType<int>()
+              .toList()
+          : [..._defaultEmployeePages],
+    );
     await _saveWorkspaceDevice(
       deviceId: remoteId,
       alias: existing['deviceAlias']?.toString() ??
           'موظف ${accounts.where((item) => item['role'] == 'employee').length}',
       role: 'worker',
-      permissions: (existing['permissions'] is List
-              ? existing['permissions'] as List
-              : _defaultEmployeePages)
-          .map((value) => int.tryParse(value.toString()))
-          .whereType<int>()
-          .toSet(),
+      permissions: approvedPermissions.toSet(),
       active: true,
       markSeen: true,
     );
@@ -3409,9 +3420,7 @@ class _HomePageState extends State<HomePage> {
       'managerUsername': authenticatedUsername.value,
       'accountId': existing['accountId']?.toString(),
       'businessSettings': _businessSettingsForSync(),
-      'permissions': existing['permissions'] is List
-          ? existing['permissions']
-          : [..._defaultEmployeePages],
+      'permissions': approvedPermissions,
     });
     msg(
       enrolling
@@ -4624,6 +4633,28 @@ class _HomePageState extends State<HomePage> {
     if (current == null || current.role == 'server') return;
     registry.rename(deviceId, alias);
     await prefs.setStringList(key, registry.devices.map((item) => jsonEncode(item.toJson())).toList());
+  }
+
+  Future<List<int>> _workspaceDevicePermissions(
+    String deviceId, {
+    List<int> fallback = const <int>[],
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(_syncPreferenceKey('workspace_devices')) ??
+        <String>[];
+    for (final entry in raw) {
+      try {
+        final device = WorkspaceDevice.fromJson(
+          Map<String, dynamic>.from(jsonDecode(entry) as Map),
+        );
+        if (device.deviceId == deviceId &&
+            device.role == 'worker' &&
+            device.active) {
+          return device.permissions.toList()..sort();
+        }
+      } catch (_) {}
+    }
+    return fallback;
   }
 
   Future<void> _markWorkspaceDeviceSynced(String deviceId) async {
