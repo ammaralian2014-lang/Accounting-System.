@@ -54,6 +54,39 @@ class DeviceIdentityRepository {
   String _key(String workspaceId, String deviceId) =>
       'workspace_device_secret_v1_${Uri.encodeComponent(workspaceId)}_${Uri.encodeComponent(deviceId)}';
 
+  /// Migrates an already-approved Bluetooth pairing token into the
+  /// workspace-scoped device identity slot without changing the token.
+  Future<DeviceIdentity> adoptApprovedSecret({
+    required String deviceId,
+    required String workspaceId,
+    required String secret,
+  }) async {
+    final id = deviceId.trim();
+    final workspace = workspaceId.trim();
+    if (id.isEmpty || workspace.isEmpty) {
+      throw ArgumentError('Device ID and workspace ID are required.');
+    }
+    try {
+      if (base64Url.decode(secret).length != 32) {
+        throw const FormatException('Invalid pairing secret length.');
+      }
+    } catch (_) {
+      throw const FormatException('Approved pairing secret is invalid.');
+    }
+    final key = _key(workspace, id);
+    final existing = await _store.read(key);
+    if (existing != null && existing != secret) {
+      throw StateError('A different secure identity is already registered.');
+    }
+    if (existing == null) {
+      await _store.write(key, secret);
+      if (await _store.read(key) != secret) {
+        throw StateError('Secure device identity migration failed.');
+      }
+    }
+    return DeviceIdentity(deviceId: id, workspaceId: workspace, secret: secret);
+  }
+
   Future<DeviceIdentity> loadOrCreate({
     required String deviceId,
     required String workspaceId,
