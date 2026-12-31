@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class TrustedBluetoothDevicesPage extends StatefulWidget {
@@ -6,9 +7,13 @@ class TrustedBluetoothDevicesPage extends StatefulWidget {
     super.key,
     required this.onRevoke,
     required this.storageKey,
+    this.registryStorageKey,
+    this.onRename,
   });
   final Future<void> Function(String deviceId) onRevoke;
   final String storageKey;
+  final String? registryStorageKey;
+  final Future<void> Function(String deviceId, String alias)? onRename;
 
   @override
   State<TrustedBluetoothDevicesPage> createState() =>
@@ -18,6 +23,7 @@ class TrustedBluetoothDevicesPage extends StatefulWidget {
 class _TrustedBluetoothDevicesPageState
     extends State<TrustedBluetoothDevicesPage> {
   List<String> _devices = [];
+  Map<String, Map<String, dynamic>> _registry = {};
   bool _loading = true;
 
   @override
@@ -31,8 +37,20 @@ class _TrustedBluetoothDevicesPageState
     if (!mounted) return;
     setState(() {
       _devices = prefs.getStringList(widget.storageKey) ?? <String>[];
+      _registry = {};
+      final records = widget.registryStorageKey == null ? <String>[] : (prefs.getStringList(widget.registryStorageKey!) ?? <String>[]);
+      for (final raw in records) { try { final record = Map<String, dynamic>.from(jsonDecode(raw) as Map); final id = record['deviceId']?.toString() ?? ''; if (id.isNotEmpty) _registry[id] = record; } catch (_) {} }
       _loading = false;
     });
+  }
+
+  Future<void> _rename(String id) async {
+    final controller = TextEditingController(text: _registry[id]?['alias']?.toString() ?? '');
+    final alias = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(title: const Text('تغيير اسم الجهاز'), content: TextField(controller: controller, autofocus: true, decoration: const InputDecoration(labelText: 'الاسم المستعار')), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, controller.text.trim()), child: const Text('حفظ'))]));
+    controller.dispose();
+    if (alias == null || alias.trim().isEmpty || widget.onRename == null) return;
+    await widget.onRename!(id, alias.trim());
+    await _load();
   }
 
   Future<void> _revoke(String id) async {
@@ -73,13 +91,9 @@ class _TrustedBluetoothDevicesPageState
             separatorBuilder: (_, __) => const Divider(),
             itemBuilder: (_, i) => ListTile(
               leading: const Icon(Icons.verified_user, color: Colors.green),
-              title: Text('جهاز ${i + 1}'),
-              subtitle: SelectableText(_devices[i]),
-              trailing: IconButton(
-                tooltip: 'إلغاء الاعتماد',
-                icon: const Icon(Icons.remove_circle_outline),
-                onPressed: () => _revoke(_devices[i]),
-              ),
+              title: Text(_registry[_devices[i]]?['alias']?.toString() ?? 'جهاز ${i + 1}'),
+              subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [SelectableText(_devices[i]), Text('الصلاحيات: ${(_registry[_devices[i]]?['permissions'] as List?)?.length ?? 0}'), if (_registry[_devices[i]]?['lastSeenAt'] != null) Text('آخر ظهور: ${_registry[_devices[i]]!['lastSeenAt']}'), if (_registry[_devices[i]]?['lastSyncAt'] != null) Text('آخر مزامنة: ${_registry[_devices[i]]!['lastSyncAt']}')]),
+              trailing: Wrap(spacing: 0, children: [IconButton(tooltip: 'تغيير الاسم', icon: const Icon(Icons.edit_outlined), onPressed: widget.onRename == null ? null : () => _rename(_devices[i])), IconButton(tooltip: 'إلغاء الاعتماد', icon: const Icon(Icons.remove_circle_outline), onPressed: () => _revoke(_devices[i]))]),
             ),
           ),
   );
